@@ -123,6 +123,10 @@ export default function WorkbenchPage({
   const [mobilePane, setMobilePane] = useState<MobilePane>('canvas')
   const [canvasSyncing, setCanvasSyncing] = useState(false)
   const [pendingMutationCount, setPendingMutationCount] = useState(0)
+  const [lastScheduledStash, setLastScheduledStash] = useState<{ id: string; seq: number } | null>(
+    null,
+  )
+  const scheduledStashSeqRef = useRef(0)
   const print = usePrint()
   const printSheetRef = useRef<WorkbenchPrintSheetHandle>(null)
   const isBusy = canvasSyncing || pendingMutationCount > 0
@@ -520,6 +524,7 @@ export default function WorkbenchPage({
       }
       return false
     }
+    setLastScheduledStash({ id: stashId, seq: ++scheduledStashSeqRef.current })
     return true
   }
 
@@ -818,6 +823,7 @@ export default function WorkbenchPage({
                 focus={mapFocus}
                 onSchedulePoi={handleSchedulePoi}
                 onScheduleStash={handleScheduleStash}
+                lastScheduledStash={lastScheduledStash}
                 syncing={isBusy}
               />
             </div>

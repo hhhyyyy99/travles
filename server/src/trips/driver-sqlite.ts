@@ -8,16 +8,49 @@ import type { SqlDatabase, SqlValue } from '../db/driver.js'
 import type { TripInsertRow, TripRow, TripStoreDriver } from './types.js'
 
 const TRIP_SELECT = `SELECT t.id, t.title, t.start_date, t.end_date, t.planning_context, t.cover_image, t.is_pinned, t.status, t.created_at, t.updated_at,
+  CASE WHEN b.trip_id IS NOT NULL THEN 1 ELSE 0 END AS is_bookmarked
+FROM trips t
+LEFT JOIN trip_bookmarks b ON b.trip_id = t.id`
+
+const TRIP_LIST_SELECT = `SELECT t.id, t.title, t.start_date, t.end_date, t.planning_context, t.cover_image, t.is_pinned, t.status, t.created_at, t.updated_at,
   CASE WHEN b.trip_id IS NOT NULL THEN 1 ELSE 0 END AS is_bookmarked,
   (SELECT COUNT(*) FROM items i WHERE i.trip_id = t.id) AS places_count
 FROM trips t
 LEFT JOIN trip_bookmarks b ON b.trip_id = t.id`
 
+function isForeignKeyConstraintError(error: unknown): boolean {
+  const code = (error as { code?: unknown })?.code
+  const message = error instanceof Error ? error.message : String(error)
+  return (
+    code === 'SQLITE_CONSTRAINT_FOREIGNKEY' ||
+    /SQLITE_CONSTRAINT_FOREIGNKEY|FOREIGN KEY constraint failed/i.test(message)
+  )
+}
+
 export class SqliteTripStoreDriver implements TripStoreDriver {
   constructor(private readonly db: SqlDatabase) {}
 
+  private async inTransaction<T>(fn: (tx: SqlDatabase) => Promise<T>): Promise<T> {
+    if (this.db.withTransaction) {
+      return this.db.withTransaction(fn)
+    }
+    await this.db.run('BEGIN IMMEDIATE')
+    try {
+      const result = await fn(this.db)
+      await this.db.run('COMMIT')
+      return result
+    } catch (error) {
+      try {
+        await this.db.run('ROLLBACK')
+      } catch {
+        // connection-level failure — nothing to roll back
+      }
+      throw error
+    }
+  }
+
   async listTripRows(): Promise<TripRow[]> {
-    const { rows } = await this.db.run(`${TRIP_SELECT} ORDER BY t.created_at ASC, t.id ASC`)
+    const { rows } = await this.db.run(`${TRIP_LIST_SELECT} ORDER BY t.created_at ASC, t.id ASC`)
     return rows as unknown as TripRow[]
   }
 
@@ -83,17 +116,24 @@ export class SqliteTripStoreDriver implements TripStoreDriver {
   }
 
   async setTripBookmarked(id: string, isBookmarked: boolean): Promise<boolean> {
-    const existing = await this.db.run('SELECT 1 FROM trips WHERE id = ?', [id])
-    if (existing.rows.length === 0) return false
-    if (isBookmarked) {
-      await this.db.run(
-        'INSERT INTO trip_bookmarks (trip_id, created_at) VALUES (?, ?) ON CONFLICT(trip_id) DO NOTHING',
-        [id, new Date().toISOString()],
-      )
-    } else {
-      await this.db.run('DELETE FROM trip_bookmarks WHERE trip_id = ?', [id])
+    try {
+      return await this.inTransaction(async (tx) => {
+        const existing = await tx.run('SELECT 1 FROM trips WHERE id = ?', [id])
+        if (existing.rows.length === 0) return false
+        if (isBookmarked) {
+          await tx.run(
+            'INSERT INTO trip_bookmarks (trip_id, created_at) VALUES (?, ?) ON CONFLICT(trip_id) DO NOTHING',
+            [id, new Date().toISOString()],
+          )
+        } else {
+          await tx.run('DELETE FROM trip_bookmarks WHERE trip_id = ?', [id])
+        }
+        return true
+      })
+    } catch (error) {
+      if (isForeignKeyConstraintError(error)) return false
+      throw error
     }
-    return true
   }
 
   async duplicateTripRow(
@@ -256,11 +296,43 @@ export class SqliteTripStoreDriver implements TripStoreDriver {
         )
       }
 
+      const favoriteRows = await tx.run('SELECT poi, created_at FROM favorites WHERE trip_id = ?', [
+        sourceId,
+      ])
+      for (const entry of favoriteRows.rows) {
+        await tx.run('INSERT INTO favorites (id, trip_id, poi, created_at) VALUES (?, ?, ?, ?)', [
+          randomUUID(),
+          newId,
+          (entry.poi as SqlValue) ?? '{}',
+          (entry.created_at as SqlValue) ?? now,
+        ])
+      }
+
+      const galleryRows = await tx.run(
+        'SELECT item_id, url, caption, created_at FROM gallery WHERE trip_id = ?',
+        [sourceId],
+      )
+      for (const entry of galleryRows.rows) {
+        const mappedItemId =
+          entry.item_id == null ? null : (itemIdMap.get(String(entry.item_id)) ?? null)
+        await tx.run(
+          'INSERT INTO gallery (id, trip_id, item_id, url, caption, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          [
+            randomUUID(),
+            newId,
+            mappedItemId,
+            (entry.url as SqlValue) ?? '',
+            (entry.caption as SqlValue) ?? null,
+            (entry.created_at as SqlValue) ?? now,
+          ],
+        )
+      }
+
       const created = await tx.run(`${TRIP_SELECT} WHERE t.id = ?`, [newId])
       return (created.rows[0] as TripRow | undefined) ?? null
     }
 
-    return this.db.withTransaction ? this.db.withTransaction(runTx) : runTx(this.db)
+    return this.inTransaction(runTx)
   }
 
   async deleteTripRow(id: string): Promise<boolean> {

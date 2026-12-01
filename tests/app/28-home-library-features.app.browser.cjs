@@ -153,7 +153,19 @@ test('home quick tags, tabs/bookmarks, duplicate, cover picker, status badges, a
     'preset:west-sichuan',
   )
 
-  // 5. Duplicate trip ("复制") clones the trip with （副本）, preserved cover, unpinned, and persists.
+  // 5. Duplicate trip ("复制") from 我的收藏 switches back to 我的计划 so the unbookmarked copy is visible,
+  // preserves cover & placesCount, clears isPinned, and persists.
+  await endedCard.locator('[data-action="bookmark"]').click()
+  await page.getByRole('tab', { name: '我的收藏' }).click()
+  await endedCard.waitFor({ state: 'visible' })
+  await endedCard.locator('[data-action="duplicate"]').click()
+  await page.waitForFunction(
+    () => document.querySelector('#trip-tab-all')?.getAttribute('aria-selected') === 'true',
+  )
+  const endedCopyCard = page.locator('#trip-list > li').filter({ hasText: '川西自驾环线（副本）' })
+  await endedCopyCard.waitFor({ state: 'visible' })
+
+  // Duplicate ongoing trip (2 places, pinned) from 我的计划.
   await ongoingCard.locator('[data-action="duplicate"]').click()
   const copyCard = page.locator('#trip-list > li').filter({ hasText: '成都美食慢游（副本）' })
   await copyCard.waitFor({ state: 'visible' })
@@ -164,4 +176,22 @@ test('home quick tags, tabs/bookmarks, duplicate, cover picker, status badges, a
     .locator('#trip-list > li')
     .filter({ hasText: '成都美食慢游（副本）' })
     .waitFor({ state: 'visible' })
+
+  // 6. Cover picker failure keeps dialog open and displays error inside the dialog.
+  await page.route('**/api/trips/*', async (route) => {
+    if (route.request().method() === 'PATCH') {
+      return route.fulfill({
+        status: 500,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ error: '封面保存模拟失败' }),
+      })
+    }
+    return route.fallback()
+  })
+  await endedCard.locator('[data-action="change-cover"]').click()
+  await coverDialog.waitFor({ state: 'visible' })
+  await coverDialog.getByRole('button', { name: /碧海蓝湾/ }).click()
+  await coverDialog.locator('#trip-cover-error').waitFor({ state: 'visible' })
+  assert.match(await coverDialog.locator('#trip-cover-error').textContent(), /封面保存模拟失败/)
+  assert.equal(await coverDialog.isVisible(), true)
 })

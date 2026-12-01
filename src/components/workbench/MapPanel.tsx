@@ -48,6 +48,7 @@ import {
   DRAWER_MIN_HEIGHT,
   formatMileageLabel,
   hiddenByCollision,
+  maxDrawerHeightForContainer,
   poiMarkersForDays,
   resolveActiveDayId,
   tripFitCoordinates,
@@ -64,7 +65,7 @@ import {
   recommendationTypeLabel,
   removeFavorite,
   removeFromStash,
-  searchRecommendations,
+  searchRecommendationsWithMeta,
   selectMapOverlayMarkers,
   type FavoriteItem,
   type RecommendationPoi,
@@ -113,6 +114,8 @@ export interface MapPanelProps {
     index?: number,
   ) => Promise<boolean>
   onScheduleStash?: (item: StashItem, dayId?: string, index?: number) => Promise<boolean>
+  /** Notifies the map panel when a stash item was scheduled externally (e.g. canvas drag-drop). */
+  lastScheduledStash?: { id: string; seq: number } | null
   /** A card edit or remote update is recomputing the route projection. */
   syncing?: boolean
 }
@@ -139,6 +142,7 @@ export default function MapPanel({
   focus,
   onSchedulePoi,
   onScheduleStash,
+  lastScheduledStash,
   syncing = false,
 }: MapPanelProps) {
   const { containerRef, handleRef, tileError } = useRouteMap({
@@ -171,6 +175,7 @@ export default function MapPanel({
   const [recommendationsEnabled, setRecommendationsEnabled] = useState(false)
   const [stashMapEnabled, setStashMapEnabled] = useState(false)
   const [drawerHeight, setDrawerHeight] = useState(DRAWER_DEFAULT_HEIGHT)
+  const [mapContainerHeight, setMapContainerHeight] = useState<number | undefined>(undefined)
   const [recommendationPanel, setRecommendationPanel] = useState<'stash' | 'favorites' | null>(null)
   const [recommendationSelection, setRecommendationSelection] = useState<{
     poiId: string | null
@@ -188,7 +193,10 @@ export default function MapPanel({
   const [amapConfigured, setAmapConfigured] = useState<boolean>(() =>
     typeof window !== 'undefined' ? Boolean(window.AMap || window.TIBET_AMAP_CONFIG) : false,
   )
+  const [serverAmapConfigured, setServerAmapConfigured] = useState<boolean | null>(null)
+  const [schedulingKeys, setSchedulingKeys] = useState<Set<string>>(new Set())
   const [selectedDayId, setSelectedDayId] = useState(days[0]?.id ?? '')
+  const mapBodyRef = useRef<HTMLDivElement | null>(null)
   // Existing standalone/browser fixtures do not mount the recommendations API;
   // keep the detail-card toggle usable while the server-backed state remains
   // authoritative whenever the endpoint is available.
@@ -229,11 +237,36 @@ export default function MapPanel({
   }
 
   useEffect(() => {
+    setServerAmapConfigured(null)
     refreshRecommendations()
     // A map panel is mounted once per trip; the callback intentionally uses
     // the current trip id only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripId])
+
+  useEffect(() => {
+    if (!lastScheduledStash) return
+    setStash((current) => current.filter((entry) => entry.id !== lastScheduledStash.id))
+    setRecommendationSelection((current) =>
+      current.stashId === lastScheduledStash.id ? { poiId: null } : current,
+    )
+    refreshRecommendations()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastScheduledStash?.seq])
+
+  useEffect(() => {
+    const element = mapBodyRef.current
+    if (!element) return
+    const updateHeight = () => {
+      const next = element.clientHeight
+      if (next > 0) setMapContainerHeight(next)
+    }
+    updateHeight()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => updateHeight())
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -274,13 +307,16 @@ export default function MapPanel({
     setLiveSearchDone(false)
     // Search is the same backend POI channel used by AI recommendation chips.
     // Saved rows remain visible when the provider is unavailable.
-    void searchRecommendations(tripId, recommendationQuery, {
+    void searchRecommendationsWithMeta(tripId, recommendationQuery, {
       region: regionFilter,
       type: typeFilter,
     }).then((result) => {
       if (requestId !== searchRequestRef.current) return
       if (result.ok) {
         setRecommendations(result.data)
+        if (result.amapConfigured !== undefined) {
+          setServerAmapConfigured(result.amapConfigured)
+        }
         setRecommendationError('')
       } else {
         setRecommendations([])
@@ -367,11 +403,13 @@ export default function MapPanel({
     [days, legs],
   )
   const markers = useMemo(() => poiMarkersForDays(days), [days])
-  const hiddenMarkers = useMemo(() => hiddenByCollision(markers, zoom), [markers, zoom])
-
   const activeDayId = useMemo(
     () => resolveActiveDayId(days, viewDayId, selectedItemId),
     [days, viewDayId, selectedItemId],
+  )
+  const hiddenMarkers = useMemo(
+    () => hiddenByCollision(markers, zoom, activeDayId),
+    [markers, zoom, activeDayId],
   )
 
   // Per-day routes + chevrons (redrawn when the canvas data or map changes).
@@ -418,12 +456,20 @@ export default function MapPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedItemId, mapReadyTick])
 
-  // Selection cleared (detail closed) → back to the whole-trip overview.
+  // Selection cleared (detail closed) → back to the active day view or whole-trip overview.
   useEffect(() => {
     const handle = handleRef.current
     if (!handle || selectedItemId !== null) return
+    if (viewDayId && viewDayId !== 'all') {
+      const dayIndex = days.findIndex((candidate) => candidate.id === viewDayId)
+      const day = dayIndex >= 0 ? days[dayIndex] : undefined
+      if (day) {
+        fitWorkbenchCoordinates(handle, dayFitCoordinates(day, legs, days[dayIndex - 1]))
+        return
+      }
+    }
     fitWorkbenchCoordinates(handle, tripFitCoordinates(days, legs))
-  }, [handleRef, selectedItemId, days, legs, mapReadyTick])
+  }, [handleRef, selectedItemId, viewDayId, days, legs, mapReadyTick])
 
   // AI-message POI link click (ticket 07) → pan to the coordinate. Panning
   // only: the linked POI is not an itinerary item, so no detail card opens.
@@ -518,12 +564,29 @@ export default function MapPanel({
     else refreshRecommendations()
   }
 
+  const runWithScheduleGuard = async (key: string, task: () => Promise<void>): Promise<void> => {
+    if (schedulingKeys.has(key)) return
+    setSchedulingKeys((current) => new Set([...current, key]))
+    try {
+      await task()
+    } finally {
+      setSchedulingKeys((current) => {
+        const next = new Set(current)
+        next.delete(key)
+        return next
+      })
+    }
+  }
+
   const scheduleStash = async (item: StashItem): Promise<void> => {
     if (!selectedDayId || !onScheduleStash) return
-    if (await onScheduleStash(item, selectedDayId)) {
-      setSelectedRecommendationId(null)
-      refreshRecommendations()
-    }
+    await runWithScheduleGuard(item.id, async () => {
+      if (await onScheduleStash(item, selectedDayId)) {
+        setStash((current) => current.filter((entry) => entry.id !== item.id))
+        setSelectedRecommendationId(null)
+        refreshRecommendations()
+      }
+    })
   }
 
   const scheduleRecommendation = async (
@@ -533,12 +596,20 @@ export default function MapPanel({
     const pending = stash.find((item) => item.id === stashId)
     if (pending && onScheduleStash) return scheduleStash(pending)
     if (!selectedDayId || !onSchedulePoi) return
-    const scheduled = await onSchedulePoi(target, stashId, selectedDayId)
-    if (scheduled) {
-      setSelectedRecommendationId(null)
-      refreshRecommendations()
-    }
+    const key = stashId ?? poiKey(target)
+    await runWithScheduleGuard(key, async () => {
+      const scheduled = await onSchedulePoi(target, stashId, selectedDayId)
+      if (scheduled) {
+        if (stashId) setStash((current) => current.filter((entry) => entry.id !== stashId))
+        setSelectedRecommendationId(null)
+        refreshRecommendations()
+      }
+    })
   }
+
+  const maxDrawerHeight = maxDrawerHeightForContainer(mapContainerHeight)
+  const effectiveDrawerHeight = clampDrawerHeight(drawerHeight, maxDrawerHeight)
+  const effectiveAmapConfigured = serverAmapConfigured ?? amapConfigured
 
   return (
     <div className="flex h-full flex-col" aria-busy={syncing}>
@@ -557,7 +628,11 @@ export default function MapPanel({
         </button>
       </div>
 
-      <div className="relative min-h-0 flex-1" data-map-mode={hasDetail ? 'focus' : 'overview'}>
+      <div
+        ref={mapBodyRef}
+        className="relative min-h-0 flex-1"
+        data-map-mode={hasDetail ? 'focus' : 'overview'}
+      >
         <div
           id="workbench-map"
           ref={containerRef}
@@ -827,12 +902,15 @@ export default function MapPanel({
           {(recommendationsEnabled || recommendationPanel !== null) && (
             <div
               data-recommendation-drawer
-              style={{ height: drawerHeight }}
+              style={{ height: effectiveDrawerHeight }}
               className="pointer-events-auto mb-[6px] flex flex-col overflow-hidden rounded-[7px] border border-line bg-white/95 shadow-lg backdrop-blur-sm"
             >
               <DrawerResizeHandle
-                height={drawerHeight}
-                onResize={(nextHeight) => setDrawerHeight(clampDrawerHeight(nextHeight))}
+                height={effectiveDrawerHeight}
+                maxHeight={maxDrawerHeight}
+                onResize={(nextHeight) =>
+                  setDrawerHeight(clampDrawerHeight(nextHeight, maxDrawerHeight))
+                }
               />
               <div className="min-h-0 flex-1 overflow-y-auto p-[8px] pt-[4px]">
                 {recommendationError && (
@@ -883,7 +961,9 @@ export default function MapPanel({
                               })
                             }}
                             onSchedule={() => void scheduleStash(item)}
-                            scheduleDisabled={!selectedDayId || !onScheduleStash}
+                            scheduleDisabled={
+                              !selectedDayId || !onScheduleStash || schedulingKeys.has(item.id)
+                            }
                           />
                         ))}
                       </div>
@@ -912,6 +992,11 @@ export default function MapPanel({
                                 item.poi,
                                 stash.find((entry) => samePoi(entry.poi, item.poi))?.id,
                               )
+                            }
+                            scheduleDisabled={
+                              !selectedDayId ||
+                              !onSchedulePoi ||
+                              schedulingKeys.has(poiKey(item.poi))
                             }
                           />
                         ))}
@@ -978,7 +1063,7 @@ export default function MapPanel({
                         liveSearchDone,
                         recommendationError,
                         recommendationsCount: recommendations.length,
-                        amapConfigured,
+                        amapConfigured: effectiveAmapConfigured,
                       }) && (
                         <p
                           data-recommendation-degraded
@@ -993,7 +1078,7 @@ export default function MapPanel({
                             liveSearchDone,
                             recommendationError,
                             recommendationsCount: recommendations.length,
-                            amapConfigured,
+                            amapConfigured: effectiveAmapConfigured,
                           }) ||
                             typeFilter !== 'all' ||
                             regionFilter !== 'all') && (
@@ -1017,6 +1102,11 @@ export default function MapPanel({
                                   stash.find((entry) => samePoi(entry.poi, target))?.id,
                                 )
                               }
+                              scheduleDisabled={
+                                !selectedDayId ||
+                                !onSchedulePoi ||
+                                schedulingKeys.has(poiKey(target))
+                              }
                             />
                           ))}
                     </div>
@@ -1034,7 +1124,7 @@ export default function MapPanel({
               <div className="flex items-start gap-[6px]">
                 <div className="min-w-0 flex-1">
                   <p data-recommendation-detail-name className="truncate text-[12px] font-[600]">
-                    {selectedRecommendation.name}
+                    {selectedStash?.title || selectedRecommendation.name}
                   </p>
                   <p className="mt-[2px] text-[10px] text-muted">
                     {selectedRecommendation.region || '沿途'} ·{' '}
@@ -1083,7 +1173,10 @@ export default function MapPanel({
                   className="rounded-[4px] bg-green px-[7px] py-[4px] text-[10px] text-white disabled:opacity-40"
                   disabled={
                     !selectedDayId ||
-                    (!onSchedulePoi && !(selectedRecommendationStash && onScheduleStash))
+                    (!onSchedulePoi && !(selectedRecommendationStash && onScheduleStash)) ||
+                    schedulingKeys.has(
+                      selectedRecommendationStash?.id ?? poiKey(selectedRecommendation),
+                    )
                   }
                 >
                   加入行程
@@ -1171,12 +1264,22 @@ export default function MapPanel({
 
 export function DrawerResizeHandle({
   height,
+  maxHeight = DRAWER_MAX_HEIGHT,
   onResize,
 }: {
   height: number
+  maxHeight?: number
   onResize: (height: number) => void
 }) {
   const [dragging, setDragging] = useState(false)
+  const cleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    return () => {
+      cleanupRef.current?.()
+      cleanupRef.current = null
+    }
+  }, [])
 
   return (
     <div
@@ -1184,12 +1287,13 @@ export function DrawerResizeHandle({
       aria-orientation="horizontal"
       aria-label="拖拽调整抽屉高度"
       aria-valuemin={DRAWER_MIN_HEIGHT}
-      aria-valuemax={DRAWER_MAX_HEIGHT}
+      aria-valuemax={maxHeight}
       aria-valuenow={height}
       data-action="drawer-resize"
       tabIndex={0}
       onPointerDown={(event) => {
         event.preventDefault()
+        cleanupRef.current?.()
         const startY = event.clientY
         const startHeight = height
         setDragging(true)
@@ -1201,7 +1305,9 @@ export function DrawerResizeHandle({
           window.removeEventListener('pointermove', handleMove)
           window.removeEventListener('pointerup', handleStop)
           window.removeEventListener('pointercancel', handleStop)
+          cleanupRef.current = null
         }
+        cleanupRef.current = handleStop
         window.addEventListener('pointermove', handleMove)
         window.addEventListener('pointerup', handleStop)
         window.addEventListener('pointercancel', handleStop)
@@ -1215,13 +1321,13 @@ export function DrawerResizeHandle({
           onResize(height - 20)
         } else if (event.key === 'Home') {
           event.preventDefault()
-          onResize(DRAWER_MAX_HEIGHT)
+          onResize(maxHeight)
         } else if (event.key === 'End') {
           event.preventDefault()
           onResize(DRAWER_MIN_HEIGHT)
         }
       }}
-      className={`group flex h-[12px] shrink-0 cursor-row-resize items-center justify-center border-b border-line/60 transition-colors hover:bg-green/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-green ${
+      className={`group flex h-[12px] shrink-0 touch-none cursor-row-resize items-center justify-center border-b border-line/60 transition-colors hover:bg-green/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-green ${
         dragging ? 'bg-green/15' : ''
       }`}
     >
@@ -1290,6 +1396,7 @@ function RecommendationRow({
   onFavorite,
   onStash,
   onSchedule,
+  scheduleDisabled = false,
 }: {
   poi: RecommendationPoi
   saved: boolean
@@ -1298,6 +1405,7 @@ function RecommendationRow({
   onFavorite: () => void
   onStash: () => void
   onSchedule: () => void
+  scheduleDisabled?: boolean
 }) {
   return (
     <div
@@ -1318,8 +1426,9 @@ function RecommendationRow({
       <button
         type="button"
         data-action="recommendation-schedule"
+        disabled={scheduleDisabled}
         onClick={onSchedule}
-        className="rounded-[4px] bg-green px-[5px] py-[3px] text-[10px] text-white"
+        className="rounded-[4px] bg-green px-[5px] py-[3px] text-[10px] text-white disabled:opacity-40"
       >
         加入
       </button>
@@ -1410,11 +1519,13 @@ function FavoriteRow({
   onSelect,
   onRemove,
   onSchedule,
+  scheduleDisabled = false,
 }: {
   item: FavoriteItem
   onSelect: () => void
   onRemove: () => void
   onSchedule: () => void
+  scheduleDisabled?: boolean
 }) {
   return (
     <div
@@ -1432,8 +1543,9 @@ function FavoriteRow({
       <button
         type="button"
         data-action="favorite-schedule"
+        disabled={scheduleDisabled}
         onClick={onSchedule}
-        className="rounded-[4px] bg-green px-[5px] py-[3px] text-[10px] text-white"
+        className="rounded-[4px] bg-green px-[5px] py-[3px] text-[10px] text-white disabled:opacity-40"
       >
         加入
       </button>

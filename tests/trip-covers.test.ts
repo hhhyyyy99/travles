@@ -77,6 +77,31 @@ void test('PATCH /api/trips/:id persists and resets coverImage, validates length
   })
   assert.equal(tooLong.status, 400)
 
+  for (const invalidCover of [
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    '//evil.com/cover.jpg',
+    'vbscript:msgbox(1)',
+    'preset:Invalid_Preset',
+    'https://',
+  ]) {
+    const invalidScheme = await request(`/api/trips/${created.trip.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ coverImage: invalidCover }),
+    })
+    assert.equal(invalidScheme.status, 400, `expected 400 for coverImage=${invalidCover}`)
+  }
+
+  for (const validCover of [
+    '/covers/source.jpg',
+    'https://example.com/cover.jpg',
+    'data:image/png;base64,iVBORw0KGgo=',
+  ]) {
+    const okCover = await updateTripCover(created.trip.id, validCover, request)
+    assert.equal(okCover.ok, true, `expected 200 for coverImage=${validCover}`)
+  }
+
   const updated = await updateTripCover(created.trip.id, 'preset:yunnan', request)
   assert.equal(updated.ok, true)
   if (!updated.ok) return

@@ -341,8 +341,24 @@ function validateTitle(title: unknown): string | null {
 
 function validateCoverImage(coverImage: unknown): string | null {
   if (typeof coverImage !== 'string') return '封面地址无效'
-  if (coverImage.trim().length > 500) return '封面地址过长（最多 500 字）'
-  return null
+  const trimmed = coverImage.trim()
+  if (trimmed.length > 500) return '封面地址过长（最多 500 字）'
+  if (trimmed === '') return null
+  if (/^preset:[a-z0-9-]+$/.test(trimmed)) return null
+  if (/^\/(?!\/)[^\s\u0000-\u001f]*$/.test(trimmed)) return null
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed)
+      if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) {
+        return null
+      }
+    } catch {
+      return '封面地址无效'
+    }
+    return '封面地址无效'
+  }
+  if (/^data:image\/[a-z0-9.+-]+(?:;[^,\s]+)*,/i.test(trimmed)) return null
+  return '封面地址无效'
 }
 
 function validateDateRange(startDate: unknown, endDate: unknown): string | null {

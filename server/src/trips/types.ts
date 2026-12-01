@@ -28,6 +28,7 @@ export interface TripRow {
   is_bookmarked?: unknown
   places_count?: unknown
   status?: unknown
+  share_token?: unknown
 }
 
 export type TripInsertRow = {

@@ -292,7 +292,7 @@ function StayRow({
       tabIndex={onClick ? 0 : undefined}
       className="flex items-center gap-[10px] overflow-hidden rounded-[6px] border border-line border-l-[3px] bg-white px-[10px] py-[8px] shadow-sm"
       style={{
-        borderLeftColor: accent,
+        borderLeftColor: '#3f7d5c',
         ...(highlighted ? { boxShadow: `0 0 0 2px ${accent}` } : {}),
       }}
     >

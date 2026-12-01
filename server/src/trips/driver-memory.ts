@@ -12,6 +12,7 @@ import type { TripInsertRow, TripRow, TripStoreDriver } from './types.js'
 export class MemoryTripStoreDriver implements TripStoreDriver {
   readonly rows = new Map<string, TripRow>()
   readonly bookmarks = new Set<string>()
+  readonly itemCounts = new Map<string, number>()
   /** When set, the next write operation throws with this error (then clears). */
   nextWriteError: Error | null = null
 
@@ -23,21 +24,24 @@ export class MemoryTripStoreDriver implements TripStoreDriver {
     }
   }
 
-  private withComputedFields(row: TripRow): TripRow {
+  private withComputedFields(row: TripRow, includeListFields: boolean): TripRow {
     const id = typeof row.id === 'string' ? row.id : ''
+    const { places_count: seededCount, ...rest } = row
+    const computedCount = id && this.itemCounts.has(id) ? this.itemCounts.get(id) : seededCount
     return {
-      ...row,
+      ...rest,
       ...(id && this.bookmarks.has(id) ? { is_bookmarked: 1 } : {}),
+      ...(includeListFields && computedCount !== undefined ? { places_count: computedCount } : {}),
     }
   }
 
   async listTripRows(): Promise<TripRow[]> {
-    return [...this.rows.values()].map((row) => this.withComputedFields(row))
+    return [...this.rows.values()].map((row) => this.withComputedFields(row, true))
   }
 
   async getTripRow(id: string): Promise<TripRow | null> {
     const row = this.rows.get(id)
-    return row ? this.withComputedFields(row) : null
+    return row ? this.withComputedFields(row, false) : null
   }
 
   async insertTripRow(row: TripInsertRow): Promise<void> {
@@ -96,21 +100,26 @@ export class MemoryTripStoreDriver implements TripStoreDriver {
     this.failNextWrite()
     const source = this.rows.get(sourceId)
     if (!source) return null
+    const { places_count: _ignored, ...sourceBase } = source
     const copy: TripRow = {
-      ...source,
+      ...sourceBase,
       id: newId,
       title,
+      share_token: null,
       is_pinned: 0,
       created_at: now,
       updated_at: now,
     }
     this.rows.set(newId, copy)
-    return this.withComputedFields(copy)
+    const count = this.itemCounts.get(sourceId)
+    if (count !== undefined) this.itemCounts.set(newId, count)
+    return this.withComputedFields(copy, false)
   }
 
   async deleteTripRow(id: string): Promise<boolean> {
     this.failNextWrite()
     this.bookmarks.delete(id)
+    this.itemCounts.delete(id)
     return this.rows.delete(id)
   }
 }

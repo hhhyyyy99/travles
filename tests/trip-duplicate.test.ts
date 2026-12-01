@@ -30,8 +30,8 @@ void test('POST /api/trips/:id/duplicate atomically clones trip and all child ta
   }
   const oldTimestamp = '2025-01-01T00:00:00.000Z'
   await store.db.run(
-    `INSERT INTO trips (id, title, start_date, end_date, planning_context, cover_image, is_pinned, status, created_at, updated_at)
-     VALUES ('src-trip', '成都慢游', '2026-10-02', '2026-10-03', ?, 'preset:chengdu', 1, '已确认', ?, ?)`,
+    `INSERT INTO trips (id, title, start_date, end_date, share_token, planning_context, cover_image, is_pinned, status, created_at, updated_at)
+     VALUES ('src-trip', '成都慢游', '2026-10-02', '2026-10-03', 'secret-share-token', ?, 'preset:chengdu', 1, '已确认', ?, ?)`,
     [JSON.stringify(planningContext), oldTimestamp, oldTimestamp],
   )
   await store.db.run("INSERT INTO trip_bookmarks (trip_id, created_at) VALUES ('src-trip', ?)", [
@@ -75,6 +75,33 @@ void test('POST /api/trips/:id/duplicate atomically clones trip and all child ta
      VALUES ('check-1', 'src-trip', '身份证', 1, ?)`,
     [oldTimestamp],
   )
+  await store.db.run(
+    `INSERT INTO favorites (id, trip_id, poi, created_at)
+     VALUES ('fav-1', 'src-trip', ?, ?)`,
+    [
+      JSON.stringify({
+        id: 'poi-fav',
+        amapId: 'poi-1',
+        name: '人民公园',
+        lat: 30.66,
+        lng: 104.05,
+        category: '公园',
+        type: 'attraction',
+        region: '成都',
+        rating: 4.8,
+        introSummary: '老成都茶馆',
+        address: '少城路',
+        images: [],
+      }),
+      oldTimestamp,
+    ],
+  )
+  await store.db.run(
+    `INSERT INTO gallery (id, trip_id, item_id, url, caption, created_at)
+     VALUES ('gal-1', 'src-trip', 'item-1', 'https://example.com/tea.jpg', '喝茶', ?),
+            ('gal-2', 'src-trip', NULL, 'https://example.com/alley.jpg', '巷子', ?)`,
+    [oldTimestamp, oldTimestamp],
+  )
 
   const app = await createApp({
     tripRepository: store.repository,
@@ -101,7 +128,7 @@ void test('POST /api/trips/:id/duplicate atomically clones trip and all child ta
   assert.deepEqual(copy.planningContext, planningContext)
   assert.notEqual(copy.isPinned, true)
   assert.equal(Object.hasOwn(copy, 'isBookmarked'), false)
-  assert.equal(copy.placesCount, 2)
+  assert.equal(Object.hasOwn(copy, 'placesCount'), false)
   assert.ok(Date.parse(copy.createdAt) > Date.parse(oldTimestamp))
   assert.ok(Date.parse(copy.updatedAt) > Date.parse(oldTimestamp))
 
@@ -144,6 +171,25 @@ void test('POST /api/trips/:id/duplicate atomically clones trip and all child ta
   assert.equal(copyChecklist.rows[0]!.content, '身份证')
   assert.equal(copyChecklist.rows[0]!.done, 1)
 
+  const copyTripRow = await store.db.run('SELECT share_token FROM trips WHERE id = ?', [copy.id])
+  assert.equal(copyTripRow.rows[0]!.share_token, null)
+
+  const copyFavorites = await store.db.run('SELECT * FROM favorites WHERE trip_id = ?', [copy.id])
+  assert.equal(copyFavorites.rows.length, 1)
+  assert.notEqual(copyFavorites.rows[0]!.id, 'fav-1')
+
+  const copyGallery = await store.db.run(
+    'SELECT * FROM gallery WHERE trip_id = ? ORDER BY url ASC',
+    [copy.id],
+  )
+  assert.equal(copyGallery.rows.length, 2)
+  assert.notEqual(copyGallery.rows[0]!.id, 'gal-1')
+  assert.notEqual(copyGallery.rows[0]!.id, 'gal-2')
+  const linkedGallery = copyGallery.rows.find((row) => row.caption === '喝茶')
+  const unlinkedGallery = copyGallery.rows.find((row) => row.caption === '巷子')
+  assert.equal(linkedGallery?.item_id, copyDay.items[0]!.id)
+  assert.equal(unlinkedGallery?.item_id, null)
+
   // Deleting original must leave duplicate intact.
   await store.repository.remove('src-trip')
   const remaining = await fetchTrips(request)
@@ -153,10 +199,11 @@ void test('POST /api/trips/:id/duplicate atomically clones trip and all child ta
       remaining.data.map((trip) => trip.id),
       [copy.id],
     )
+    assert.equal(remaining.data[0]?.placesCount, 2)
   }
 })
 
-void test('MemoryTripStoreDriver duplicates trip rows and surfaces write failures', async () => {
+void test('MemoryTripStoreDriver duplicates trip rows, resets share_token/is_pinned, and surfaces write failures', async () => {
   const driver = new MemoryTripStoreDriver()
   const repo = new TripRepository(driver)
   const app = await createApp({ tripRepository: repo })
@@ -169,15 +216,51 @@ void test('MemoryTripStoreDriver duplicates trip rows and surfaces write failure
   assert.equal(created.ok, true)
   if (!created.ok) return
   await repo.setPinned(created.trip.id, true)
+  const stored = driver.rows.get(created.trip.id)!
+  driver.rows.set(created.trip.id, { ...stored, share_token: 'secret-token' })
+  driver.itemCounts.set(created.trip.id, 4)
 
   const duplicated = await duplicateTrip(created.trip.id, request)
   assert.equal(duplicated.ok, true)
   if (duplicated.ok) {
     assert.equal(duplicated.data.title, '草原行（副本）')
     assert.notEqual(duplicated.data.isPinned, true)
+    assert.equal(driver.rows.get(duplicated.data.id)?.share_token, null)
+    const listed = await fetchTrips(request)
+    assert.equal(listed.ok, true)
+    if (listed.ok) {
+      assert.equal(listed.data.find((item) => item.id === duplicated.data.id)?.placesCount, 4)
+    }
   }
 
   driver.nextWriteError = new Error('duplicate failed')
   const failed = await duplicateTrip(created.trip.id, request)
   assert.equal(failed.ok, false)
+})
+
+void test('SqliteTripStoreDriver.duplicateTripRow runs BEGIN IMMEDIATE / ROLLBACK when withTransaction is absent', async () => {
+  const { SqliteTripStoreDriver } = await import('../server/src/trips/driver-sqlite.js')
+  const statements: string[] = []
+  const driver = new SqliteTripStoreDriver({
+    run: async (sql: string) => {
+      statements.push(sql.trim())
+      if (sql.startsWith('SELECT id, title, start_date')) {
+        return {
+          rows: [{ id: 'src', title: '源', start_date: '2026-10-02', end_date: '2026-10-03' }],
+          rowsAffected: 0,
+        }
+      }
+      if (sql.startsWith('SELECT id, idx, date')) {
+        throw new Error('simulated mid-duplicate failure')
+      }
+      return { rows: [], rowsAffected: 1 }
+    },
+    close: async () => {},
+  })
+  await assert.rejects(
+    () => driver.duplicateTripRow('src', 'copy', '源（副本）', '2026-10-01T00:00:00.000Z'),
+    /simulated mid-duplicate failure/,
+  )
+  assert.equal(statements[0], 'BEGIN IMMEDIATE')
+  assert.equal(statements[statements.length - 1], 'ROLLBACK')
 })

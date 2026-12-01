@@ -101,6 +101,7 @@ export default function TripListPage({
   const [actionError, setActionError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<TripSummary | null>(null)
   const [coverPicking, setCoverPicking] = useState<TripSummary | null>(null)
+  const [coverError, setCoverError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [migrationNote, setMigrationNote] = useState<string | null>(null)
   const [intake, setIntake] = useState<TripIntakeInput>({ sentence: '' })
@@ -126,6 +127,7 @@ export default function TripListPage({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setCoverPicking(null)
+        setCoverError(null)
         setDeleting(null)
       }
     }
@@ -268,20 +270,26 @@ export default function TripListPage({
       setActionError(result.error)
       return
     }
-    setTrips((prev) => [...(prev ?? []), result.data])
+    const nextTrip =
+      result.data.placesCount === undefined && trip.placesCount !== undefined
+        ? { ...result.data, placesCount: trip.placesCount }
+        : result.data
+    setTrips((prev) => [...(prev ?? []), nextTrip])
+    setActiveTab((tab) => (tab === 'bookmarked' ? 'all' : tab))
   }
 
   const handleCoverSelect = async (trip: TripSummary, coverImage: string) => {
     if (busyId) return
     setActionError(null)
+    setCoverError(null)
     setBusyId(trip.id)
     const result = await updateTripCover(trip.id, coverImage)
     setBusyId(null)
-    setCoverPicking(null)
     if (!result.ok) {
-      setActionError(result.error)
+      setCoverError(result.error)
       return
     }
+    setCoverPicking(null)
     setTrips((prev) => (prev ?? []).map((item) => (item.id === trip.id ? result.data : item)))
   }
 
@@ -675,6 +683,7 @@ export default function TripListPage({
                     onClick={(event) => {
                       event.stopPropagation()
                       setActionError(null)
+                      setCoverError(null)
                       setCoverPicking(trip)
                     }}
                     className="absolute right-[10px] top-[10px] inline-flex items-center gap-[5px] rounded-[6px] border border-white/50 bg-ink/45 px-[9px] py-[4px] text-[11px] text-white backdrop-blur-[2px] transition-colors hover:bg-green"
@@ -867,7 +876,10 @@ export default function TripListPage({
       {coverPicking && (
         <div
           className="fixed inset-0 z-[70] grid place-items-center bg-ink/40 px-[16px]"
-          onClick={() => setCoverPicking(null)}
+          onClick={() => {
+            setCoverPicking(null)
+            setCoverError(null)
+          }}
         >
           <div
             id="trip-cover-dialog"
@@ -889,7 +901,10 @@ export default function TripListPage({
               <button
                 type="button"
                 aria-label="关闭"
-                onClick={() => setCoverPicking(null)}
+                onClick={() => {
+                  setCoverPicking(null)
+                  setCoverError(null)
+                }}
                 className="text-muted"
               >
                 <X aria-hidden="true" className="w-[16px]" />
@@ -916,6 +931,11 @@ export default function TripListPage({
                 )
               })}
             </div>
+            {coverError && (
+              <p id="trip-cover-error" role="alert" className="mt-[12px] text-[12px] text-red">
+                {coverError}
+              </p>
+            )}
             <div className="mt-[18px] flex items-center justify-between gap-[10px]">
               <button
                 type="button"
@@ -927,7 +947,10 @@ export default function TripListPage({
               </button>
               <button
                 type="button"
-                onClick={() => setCoverPicking(null)}
+                onClick={() => {
+                  setCoverPicking(null)
+                  setCoverError(null)
+                }}
                 className="h-[34px] px-[14px] border border-line rounded-[5px] text-[12px] text-muted"
               >
                 取消

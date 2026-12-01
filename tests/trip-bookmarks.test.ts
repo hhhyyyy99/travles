@@ -118,7 +118,7 @@ void test('bookmarking persists in trip_bookmarks without altering trips columns
       trip: { isBookmarked?: boolean; placesCount?: number }
     }
     assert.equal(detailBody.trip.isBookmarked, true)
-    assert.equal(detailBody.trip.placesCount, 2)
+    assert.equal(Object.hasOwn(detailBody.trip, 'placesCount'), false)
 
     // Unbookmark omits isBookmarked again.
     assert.deepEqual(await setTripBookmarked(listed.data[0]!.id, false, request), {
@@ -161,9 +161,16 @@ void test('MemoryTripStoreDriver supports bookmarking and failure reporting', as
     ok: true,
     data: null,
   })
+  driver.itemCounts.set(created.trip.id, 3)
   const listed = await fetchTrips(request)
   assert.equal(listed.ok, true)
-  if (listed.ok) assert.equal(listed.data[0]?.isBookmarked, true)
+  if (listed.ok) {
+    assert.equal(listed.data[0]?.isBookmarked, true)
+    assert.equal(listed.data[0]?.placesCount, 3)
+  }
+  const detail = await app.request(`/api/trips/${created.trip.id}`)
+  const detailBody = (await detail.json()) as { trip: { placesCount?: number } }
+  assert.equal(Object.hasOwn(detailBody.trip, 'placesCount'), false)
 
   driver.nextWriteError = new Error('bookmark write failed')
   const failed = await setTripBookmarked(created.trip.id, false, request)
@@ -179,4 +186,27 @@ void test('ensureSchema creates trip_bookmarks idempotently', async (t) => {
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'trip_bookmarks'",
   )
   assert.equal(tables.rows.length, 1)
+})
+
+void test('SqliteTripStoreDriver.setTripBookmarked maps foreign-key constraint races to not_found (404)', async () => {
+  const { SqliteTripStoreDriver } = await import('../server/src/trips/driver-sqlite.js')
+  const driver = new SqliteTripStoreDriver({
+    run: async (sql: string) => {
+      if (sql.startsWith('SELECT 1 FROM trips')) return { rows: [{ 1: 1 }], rowsAffected: 0 }
+      if (sql.startsWith('INSERT INTO trip_bookmarks')) {
+        const err = new Error('SQLITE_CONSTRAINT_FOREIGNKEY: FOREIGN KEY constraint failed')
+        throw err
+      }
+      return { rows: [], rowsAffected: 0 }
+    },
+    close: async () => {},
+  })
+  const repo = new TripRepository(driver)
+  const app = await createApp({ tripRepository: repo })
+  const res = await app.request('/api/trips/race-deleted/bookmark', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ isBookmarked: true }),
+  })
+  assert.equal(res.status, 404)
 })

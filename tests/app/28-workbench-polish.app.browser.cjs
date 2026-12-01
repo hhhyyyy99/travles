@@ -290,8 +290,9 @@ function json(route, status, body) {
   })
 }
 
-async function openWorkbench({ searchResults = [recAttraction] } = {}) {
+async function openWorkbench({ searchResults = [recAttraction], stashTitle } = {}) {
   const state = buildState()
+  if (stashTitle) state.stash[0].title = stashTitle
   let nextId = 1
   const createdItems = []
   const opened = await openApp({
@@ -457,6 +458,15 @@ test('active day route and markers highlight while inactive days dim on day filt
   await page.locator('path.wb-route-day-2.wb-route-dimmed').waitFor({ state: 'attached' })
   await page.locator('[data-action="poi-detail-close"]').click()
   await page.waitForFunction(() => document.querySelectorAll('path.wb-route-dimmed').length === 0)
+
+  // With day-2 filter active: click a card, close detail → day-2 remains active and re-fits day-2.
+  await page.locator('[data-action="map-view-toggle"]').click()
+  await page.locator('[data-map-view-option="day-2"]').click()
+  await page.locator('path.wb-route-day-2.wb-route-active').waitFor({ state: 'attached' })
+  await page.locator('[data-canvas-card="item-d2-b"]').click()
+  await page.locator('[data-action="poi-detail-close"]').click()
+  await page.locator('path.wb-route-day-2.wb-route-active').waitFor({ state: 'attached' })
+  await page.locator('path.wb-route-day-1.wb-route-dimmed').waitFor({ state: 'attached' })
 })
 
 test('bottom drawer supports pointer drag-resize and keyboard ArrowUp/ArrowDown clamped between 160 and 480', async (t) => {
@@ -580,6 +590,9 @@ test('stash item can be dragged from drawer and dropped onto a canvas day column
   await page.locator('[data-canvas-day="day-2"] [data-canvas-card="item-created-1"]').waitFor()
   assert.equal(createdItems[0].dayId, 'day-2')
   assert.equal(createdItems[0].title, '黑山头日落山坡')
+  await page.locator('[data-stash-item="stash-poi"]').waitFor({ state: 'detached' })
+  await page.locator('[data-stash-item="stash-text"]').waitFor()
+  assert.equal(await page.locator('[data-action="map-stash-toggle"]').textContent(), '待计划 1')
 })
 
 test('no-AMap-key degrades gracefully in AddCardDialog and MapPanel without blocking free-text or stash', async (t) => {
@@ -618,5 +631,17 @@ test('no-AMap-key degrades gracefully in AddCardDialog and MapPanel without bloc
   assert.match(
     await page.locator('[data-canvas-card="item-created-1"]').textContent(),
     /降级自由文本活动/,
+  )
+})
+
+test('stash marker detail card displays custom stash.title over raw poi.name', async (t) => {
+  const { page, close } = await openWorkbench({ stashTitle: '自定义日落观景点' })
+  t.after(close)
+  await page.locator('[data-action="stash-map-toggle"]').click()
+  await page.locator('[data-stash-marker="stash-poi"]').click()
+  await page.locator('[data-recommendation-detail]').waitFor()
+  assert.equal(
+    await page.locator('[data-recommendation-detail-name]').textContent(),
+    '自定义日落观景点',
   )
 })

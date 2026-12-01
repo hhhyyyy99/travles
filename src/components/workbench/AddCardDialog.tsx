@@ -20,7 +20,7 @@ import {
   searchRecommendations,
   type RecommendationPoi,
 } from '../../domain/recommendations'
-import { getAMapStatic, searchPlaces, type AmapPlaceResult } from '../../services/amap'
+import { getAMapStatic, loadAMapSdk, searchPlaces, type AmapPlaceResult } from '../../services/amap'
 import { discoverAmapConfig } from '../../services/amapConfig'
 
 const TYPE_OPTIONS: ItemType[] = ['attraction', 'food', 'stay', 'traffic', 'other']
@@ -140,8 +140,14 @@ export default function AddCardDialog({
   useEffect(() => {
     if (amapAvailable) return
     let active = true
-    void discoverAmapConfig().then((config) => {
-      if (active && config) setAmapAvailable(true)
+    void discoverAmapConfig().then(async (config) => {
+      if (!active || !config) return
+      try {
+        await loadAMapSdk(config)
+        if (active && getAMapStatic()) setAmapAvailable(true)
+      } catch {
+        if (active) setAmapAvailable(false)
+      }
     })
     return () => {
       active = false

@@ -91,8 +91,7 @@ export async function importGuide(
       'INSERT INTO guide_imports (import_id, payload_hash, trip_id) VALUES (?, ?, ?)',
       [input.importId, payloadHash, row.id],
     )
-    const savedRow = await new SqliteTripStoreDriver(transaction).getTripRow(row.id)
-    const trip = savedRow ? mapRowToSummary(savedRow) : mapRowToSummary(row)
+    const trip = mapRowToSummary(row)
     if (!trip) throw new Error('Imported trip cannot be read')
     return trip
   })

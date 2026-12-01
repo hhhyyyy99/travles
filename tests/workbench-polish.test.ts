@@ -19,6 +19,7 @@ import {
   DRAWER_DEFAULT_HEIGHT,
   DRAWER_MAX_HEIGHT,
   DRAWER_MIN_HEIGHT,
+  maxDrawerHeightForContainer,
   resolveActiveDayId,
   routeEmphasisStyle,
 } from '../src/domain/workbenchMap'
@@ -37,7 +38,7 @@ function makeItem(type: ItemType, id = `item-${type}`): WorkbenchItem {
   }
 }
 
-test('CanvasCard renders 5 distinct item category icons, colors, and labels', () => {
+void test('CanvasCard renders 5 distinct item category icons, colors, and labels', () => {
   const types: ItemType[] = ['attraction', 'food', 'traffic', 'stay', 'other']
   const rendered = types.map((type) =>
     renderToStaticMarkup(
@@ -80,14 +81,14 @@ test('CanvasCard renders 5 distinct item category icons, colors, and labels', ()
   assert.equal(iconPaths.size, 5, 'all 5 item types must have distinct icons')
 })
 
-test('ListViewColumn renders distinct badges for all 5 item types including stay', () => {
+void test('ListViewColumn renders distinct badges and border colors for all 5 item types including stay', () => {
   const types: ItemType[] = ['attraction', 'food', 'traffic', 'stay', 'other']
   const day: WorkbenchDay = {
     id: 'day-1',
     index: 0,
     date: '2026-10-02',
     theme: '五类测试',
-    color: '#3f7d5c',
+    color: '#c26d4f',
     items: types.map((type, order) => ({ ...makeItem(type), order })),
   }
   const html = renderToStaticMarkup(createElement(ListViewColumn, { days: [day], legs: [] }))
@@ -95,9 +96,16 @@ test('ListViewColumn renders distinct badges for all 5 item types including stay
     assert.match(html, new RegExp(`data-card-type="${type}"`))
     assert.match(html, new RegExp(`data-card-type-badge="${type}"`))
   }
+  const stayRow = html.match(/<article[^>]*data-list-stay="item-stay"[^>]*>/)
+  assert.ok(stayRow?.[0], 'expected StayRow article element')
+  assert.match(
+    stayRow[0],
+    /border-left-color:\s*#3f7d5c/i,
+    'StayRow must use stay category color #3f7d5c rather than day accent',
+  )
 })
 
-test('ChatBubble renders geographicFactCheck entries with route, duration, source badges, and estimated tag', () => {
+void test('ChatBubble renders geographicFactCheck entries with route, duration, source badges, and estimated tag', () => {
   const message: ChatMessage = {
     id: 'msg-geo',
     tripId: 'trip-1',
@@ -144,7 +152,7 @@ test('ChatBubble renders geographicFactCheck entries with route, duration, sourc
   assert.doesNotMatch(plainHtml, /data-chat-geo-check/)
 })
 
-test('resolveActiveDayId and routeEmphasisStyle highlight active day and dim inactive days', () => {
+void test('resolveActiveDayId and routeEmphasisStyle highlight active day and dim inactive days', () => {
   const days: WorkbenchDay[] = [
     {
       id: 'day-1',
@@ -185,7 +193,7 @@ test('resolveActiveDayId and routeEmphasisStyle highlight active day and dim ina
   assert.ok(dimmed.markerOpacity <= 0.3)
 })
 
-test('clampDrawerHeight enforces bounds around default drawer height', () => {
+void test('clampDrawerHeight enforces bounds around default drawer height and container height', () => {
   assert.equal(DRAWER_MIN_HEIGHT, 160)
   assert.equal(DRAWER_MAX_HEIGHT, 480)
   assert.equal(DRAWER_DEFAULT_HEIGHT, 260)
@@ -193,9 +201,13 @@ test('clampDrawerHeight enforces bounds around default drawer height', () => {
   assert.equal(clampDrawerHeight(600), 480)
   assert.equal(clampDrawerHeight(320), 320)
   assert.equal(clampDrawerHeight(Number.NaN), 260)
+  assert.equal(maxDrawerHeightForContainer(400), 320)
+  assert.equal(maxDrawerHeightForContainer(200), 160)
+  assert.equal(maxDrawerHeightForContainer(800), 480)
+  assert.equal(clampDrawerHeight(420, maxDrawerHeightForContainer(400)), 320)
 })
 
-test('selectMapOverlayMarkers decouples stash markers from recommendation markers', () => {
+void test('selectMapOverlayMarkers decouples stash markers from recommendation markers', () => {
   const recOnly: RecommendationPoi = {
     id: 'poi-rec',
     amapId: 'A-rec',
@@ -275,7 +287,7 @@ test('selectMapOverlayMarkers decouples stash markers from recommendation marker
   assert.equal(both.find((m) => m.id === 'poi-rec')?.kind, 'recommendation')
 })
 
-test('searchCardCandidates falls back to backend recommendations when AMap is unavailable and degrades gracefully when empty', async () => {
+void test('searchCardCandidates falls back to backend recommendations when AMap is unavailable and degrades gracefully when empty', async () => {
   const recPoi: RecommendationPoi = {
     id: 'rec-1',
     amapId: 'B-rec-1',
@@ -331,7 +343,7 @@ test('searchCardCandidates falls back to backend recommendations when AMap is un
   }
 })
 
-test('isRecommendationSearchDegraded distinguishes missing AMap key from normal empty filter results', () => {
+void test('isRecommendationSearchDegraded distinguishes missing AMap key from normal empty filter results', () => {
   assert.equal(
     isRecommendationSearchDegraded({
       recommendationsEnabled: true,
@@ -362,5 +374,16 @@ test('isRecommendationSearchDegraded distinguishes missing AMap key from normal 
       amapConfigured: true,
     }),
     false,
+  )
+  assert.equal(
+    isRecommendationSearchDegraded({
+      recommendationsEnabled: true,
+      liveSearchDone: true,
+      recommendationError: '推荐点位暂不可用',
+      recommendationsCount: 0,
+      amapConfigured: false,
+    }),
+    false,
+    'error banner must suppress missing-key degraded banner',
   )
 })

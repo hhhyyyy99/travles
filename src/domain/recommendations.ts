@@ -39,12 +39,15 @@ export async function fetchRecommendations(
   return parseSnapshotResponse(response, tripId)
 }
 
-export async function searchRecommendations(
+export type RecommendationSearchResult =
+  { ok: true; data: RecommendationPoi[]; amapConfigured?: boolean } | { ok: false; error: string }
+
+export async function searchRecommendationsWithMeta(
   tripId: string,
   query: string,
   filters: { region?: string; type?: RecommendationType | 'all' } = {},
   fetchLike: FetchLike = defaultFetch(),
-): Promise<ApiResult<RecommendationPoi[]>> {
+): Promise<RecommendationSearchResult> {
   const params = new URLSearchParams()
   if (query.trim()) params.set('query', query.trim())
   if (filters.region && filters.region !== 'all') params.set('region', filters.region)
@@ -60,6 +63,7 @@ export async function searchRecommendations(
   if (!response.ok) return { ok: false, error: await responseError(response) }
   const payload = (await response.json().catch(() => null)) as {
     recommendations?: unknown
+    amapConfigured?: unknown
     error?: unknown
   } | null
   if (!payload || !Array.isArray(payload.recommendations))
@@ -70,7 +74,20 @@ export async function searchRecommendations(
     data: payload.recommendations
       .map(normalizePoi)
       .filter((poi): poi is RecommendationPoi => poi !== null),
+    ...(typeof payload.amapConfigured === 'boolean'
+      ? { amapConfigured: payload.amapConfigured }
+      : {}),
   }
+}
+
+export async function searchRecommendations(
+  tripId: string,
+  query: string,
+  filters: { region?: string; type?: RecommendationType | 'all' } = {},
+  fetchLike: FetchLike = defaultFetch(),
+): Promise<ApiResult<RecommendationPoi[]>> {
+  const result = await searchRecommendationsWithMeta(tripId, query, filters, fetchLike)
+  return result.ok ? { ok: true, data: result.data } : result
 }
 
 export async function addToStash(

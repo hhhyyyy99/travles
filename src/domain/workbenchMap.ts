@@ -280,13 +280,20 @@ export function poiMarkersForDays(days: WorkbenchDay[]): PoiMarker[] {
 export function hiddenByCollision(
   markers: PoiMarker[],
   zoom: number,
+  activeDayId: string | null = null,
   thresholdPx = 26,
 ): Set<string> {
   const hidden = new Set<string>()
   if (markers.length < 2) return hidden
+  const orderedMarkers = activeDayId
+    ? [
+        ...markers.filter((marker) => marker.dayId === activeDayId),
+        ...markers.filter((marker) => marker.dayId !== activeDayId),
+      ]
+    : markers
   const pixelsPerDeg = (256 * Math.pow(2, zoom)) / 360
   const visible: PoiMarker[] = []
-  for (const marker of markers) {
+  for (const marker of orderedMarkers) {
     const latRad = (marker.lat * Math.PI) / 180
     const cos = Math.max(0.05, Math.cos(latRad))
     const collides = visible.some((kept) => {
@@ -368,7 +375,17 @@ export const DRAWER_MIN_HEIGHT = 160
 export const DRAWER_MAX_HEIGHT = 480
 export const DRAWER_DEFAULT_HEIGHT = 260
 
-export function clampDrawerHeight(height: number): number {
-  if (!Number.isFinite(height)) return DRAWER_DEFAULT_HEIGHT
-  return Math.round(Math.max(DRAWER_MIN_HEIGHT, Math.min(DRAWER_MAX_HEIGHT, height)))
+export function maxDrawerHeightForContainer(containerHeight?: number): number {
+  if (containerHeight === undefined || !Number.isFinite(containerHeight) || containerHeight <= 0) {
+    return DRAWER_MAX_HEIGHT
+  }
+  return Math.min(DRAWER_MAX_HEIGHT, Math.max(DRAWER_MIN_HEIGHT, Math.round(containerHeight - 80)))
+}
+
+export function clampDrawerHeight(height: number, maxHeight = DRAWER_MAX_HEIGHT): number {
+  const upper = Number.isFinite(maxHeight)
+    ? Math.max(DRAWER_MIN_HEIGHT, Math.min(DRAWER_MAX_HEIGHT, Math.round(maxHeight)))
+    : DRAWER_MAX_HEIGHT
+  if (!Number.isFinite(height)) return Math.min(DRAWER_DEFAULT_HEIGHT, upper)
+  return Math.round(Math.max(DRAWER_MIN_HEIGHT, Math.min(upper, height)))
 }
