@@ -17,10 +17,10 @@ type AppView = 'loading' | 'trips' | 'workbench' | 'settings' | 'guide'
  * a different page (the legacy guide title used to leak onto the planner).
  */
 const VIEW_TITLES: Record<AppView, string> = {
-  loading: '草原之间 · AI 行程规划',
-  trips: '草原之间 · 行程列表',
-  workbench: '草原之间 · 规划工作台',
-  settings: '草原之间 · AI 接入设置',
+  loading: '旅记 · AI 行程规划',
+  trips: '旅记 · 行程列表',
+  workbench: '旅记 · 规划工作台',
+  settings: '旅记 · AI 接入设置',
   guide: '呼伦贝尔，慢慢走 · 10.02—10.08 自驾手册',
 }
 
@@ -41,16 +41,24 @@ const VIEW_TITLES: Record<AppView, string> = {
 function viewFromUrl(): { view: AppView; tripId: string | null } | null {
   const params = new URLSearchParams(window.location.search)
   const param = params.get('view')
-  if (param !== 'trips' && param !== 'guide' && param !== 'workbench' && param !== 'settings') return null
+  if (param !== 'trips' && param !== 'guide' && param !== 'workbench' && param !== 'settings')
+    return null
   return { view: param, tripId: params.get('trip') }
 }
 
 export default function AppShell() {
   const creationSession = useRef<TripCreationSession>({ mode: 'ai', guide: null })
-  const [state, setState] = useState<{ view: AppView; tripId: string | null; initialPrompt?: string }>(() => viewFromUrl() ?? {
-    view: 'loading',
-    tripId: null,
-  })
+  const [state, setState] = useState<{
+    view: AppView
+    tripId: string | null
+    initialPrompt?: string
+  }>(
+    () =>
+      viewFromUrl() ?? {
+        view: 'loading',
+        tripId: null,
+      },
+  )
   const [activeTripId, setActiveTripId] = useState<string | null>(null)
   const { view } = state
 
@@ -80,17 +88,28 @@ export default function AppShell() {
 
   if (view === 'loading') {
     return (
-      <div className="min-h-screen grid place-items-center bg-paper text-muted text-[13px]">加载中…</div>
+      <div className="min-h-screen grid place-items-center bg-paper text-muted text-[13px]">
+        加载中…
+      </div>
     )
   }
 
   if (view === 'workbench') {
     const tripId = activeTripId ?? state.tripId
     if (tripId) {
-      return <WorkbenchPage tripId={tripId} onBack={backToTrips} initialPrompt={state.initialPrompt} />
+      return (
+        <WorkbenchPage tripId={tripId} onBack={backToTrips} initialPrompt={state.initialPrompt} />
+      )
     }
     // ?view=workbench without a trip id falls back to the list.
-    return <TripListPage creationSession={creationSession} onOpenGuide={() => setState({ view: 'guide', tripId: null })} onOpenSettings={() => setState({ view: 'settings', tripId: null })} onOpenTrip={openTrip} />
+    return (
+      <TripListPage
+        creationSession={creationSession}
+        onOpenGuide={() => setState({ view: 'guide', tripId: null })}
+        onOpenSettings={() => setState({ view: 'settings', tripId: null })}
+        onOpenTrip={openTrip}
+      />
+    )
   }
 
   if (view === 'settings') {

@@ -691,7 +691,7 @@ export default function WorkbenchPage({
           ) : (
             <CollapsedRail
               id="workbench-rail-ai"
-              label="圆周 AI"
+              label="旅记 AI"
               icon={<MessageCircle aria-hidden="true" className="w-[16px]" />}
               onExpand={() => toggle('ai')}
             />
@@ -890,7 +890,7 @@ function MobileWorkbenchTabs({
   const tabs: { id: MobilePane; label: string; icon: React.ReactNode }[] = [
     {
       id: 'chat',
-      label: '圆周 AI',
+      label: '旅记 AI',
       icon: <MessageCircle aria-hidden="true" className="w-[15px]" />,
     },
     { id: 'canvas', label: '行程画布', icon: <Sparkles aria-hidden="true" className="w-[15px]" /> },

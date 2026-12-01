@@ -324,7 +324,7 @@ export default function TripListPage({
       <header className="topbar flex h-[76px] items-center justify-between border-b border-line px-[4%] bg-paper max-sm:h-[62px] max-sm:px-[5%]">
         <div className="flex items-center gap-[10px] text-[18px] font-[650]">
           <MapPin aria-hidden="true" className="text-green w-[26px] h-[26px]" />
-          草原之间
+          旅记
           <span className="text-[10px] font-[450] text-muted ml-[14px] max-sm:hidden">
             旅行工作台 / 行程列表
           </span>

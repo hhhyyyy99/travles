@@ -280,7 +280,7 @@ export default function ChatPanel({
     <div className="flex h-full flex-col" aria-busy={historyLoading || sending}>
       <div className="flex items-center gap-[8px] border-b border-line px-[14px] py-[10px] text-[13px] font-[550]">
         <MessageCircle aria-hidden="true" className="w-[15px] text-green" />
-        圆周 AI
+        旅记 AI
         <button
           type="button"
           data-action="collapse-ai"
@@ -315,7 +315,7 @@ export default function ChatPanel({
         {loadError === null && !historyLoading && history.length === 0 && streamText === null && (
           <div className="mx-auto my-[6px] flex w-full flex-col gap-[10px]">
             <p className="text-center text-[13px] leading-[1.8] text-muted">
-              和圆周说一句话，一起规划这段旅程。
+              和旅记说一句话，一起规划这段旅程。
             </p>
             <div data-chat-starters className="flex flex-col gap-[7px]">
               {CHAT_STARTERS.map((starter) => (
@@ -382,7 +382,7 @@ export default function ChatPanel({
           id="chat-input"
           value={input}
           onChange={(event) => setInput(event.target.value)}
-          placeholder={sending ? '圆周正在回复…' : '询问行程、路况、住宿，或粘贴攻略…'}
+          placeholder={sending ? '旅记正在回复…' : '询问行程、路况、住宿，或粘贴攻略…'}
           disabled={sending}
           aria-label="输入消息"
           rows={2}

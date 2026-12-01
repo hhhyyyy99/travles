@@ -27,7 +27,7 @@ import type { PoiSearch, RouteLegSearch } from './recommendations/types.js'
  * The backend's Mastra wiring (tickets 06/07/12).
  *
  * `createMastra` builds a per-app instance carrying the single `planner`
- * agent ("圆周AI"). Tickets 01 kept a bare singleton; ticket 06 needs the
+ * agent ("旅记 AI"). Tickets 01 kept a bare singleton; ticket 06 needs the
  * agent's model + memory to be injectable for the highest-seam tests
  * (spec 测试接缝 #1), so the default export stays only as a compatibility
  * singleton for callers that need *a* Mastra instance (none do anymore —
@@ -49,7 +49,7 @@ export const EMIT_ROUND_META_TOOL_NAME = 'emit_round_meta'
 // APPLY_TRIP_PATCH_TOOL_NAME is imported from ./trip-patch/tool.js below.
 
 const PLANNER_INSTRUCTIONS = [
-  '你是"圆周AI"，一位耐心的自驾行程规划助手，帮助用户规划慢节奏的公路旅行。',
+  '你是"旅记 AI"，一位耐心的自驾与旅行行程规划助手，帮助用户规划节奏舒适的旅程。',
   '',
   '## 回合类型',
   '每一轮回复属于以下回合之一：clarify（澄清规划）、plan（正式计划）、patch-explain（改动说明）、qa（普通问答）。修改既有行程时必须先走 patch-explain。',
@@ -166,7 +166,7 @@ export function modelConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Mastra
 export function createMastra(options: CreateMastraOptions = {}): Mastra {
   const model = options.resolveModel
     ? async () => (await options.resolveModel?.()) ?? unconfiguredModel()
-    : options.model ?? modelConfigFromEnv() ?? unconfiguredModel()
+    : (options.model ?? modelConfigFromEnv() ?? unconfiguredModel())
   const memory = options.memory ?? defaultMemory(options.databaseUrl)
 
   const planner = new Agent({
@@ -182,7 +182,9 @@ export function createMastra(options: CreateMastraOptions = {}): Mastra {
     tools: {
       emit_round_meta: createEmitRoundMetaTool(),
       [CREATE_TRIP_PROPOSAL_TOOL_NAME]: createTripProposalTool(),
-      [READ_TRIP_SNAPSHOT_TOOL_NAME]: createTripSnapshotTool({ resolveStore: options.resolveTripPatchStore }),
+      [READ_TRIP_SNAPSHOT_TOOL_NAME]: createTripSnapshotTool({
+        resolveStore: options.resolveTripPatchStore,
+      }),
       [APPLY_TRIP_PATCH_TOOL_NAME]: createApplyTripPatchTool({
         resolveStore: options.resolveTripPatchStore,
       }),

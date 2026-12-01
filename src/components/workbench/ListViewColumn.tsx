@@ -143,7 +143,7 @@ export default function ListViewColumn({
           id="workbench-list-empty"
           className="m-[16px] self-center border border-dashed border-line rounded-[8px] px-[28px] py-[36px] text-[13px] text-muted"
         >
-          这份行程还没有安排 —— 等圆周帮你规划，或稍后再来看看。
+          这份行程还没有安排 —— 等旅记帮你规划，或稍后再来看看。
         </p>
       ) : (
         <DayTimeline
