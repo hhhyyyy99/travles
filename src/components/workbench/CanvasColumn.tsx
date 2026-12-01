@@ -19,7 +19,17 @@
  * back on failure; this component only reports intents.
  */
 import { Fragment, useEffect, useState } from 'react'
-import { Car, Minus, Plus, Trash2, WandSparkles } from 'lucide-react'
+import {
+  BedDouble,
+  Car,
+  Compass,
+  Minus,
+  Plus,
+  StickyNote,
+  Trash2,
+  Utensils,
+  WandSparkles,
+} from 'lucide-react'
 import {
   CARD_TYPE_LABEL,
   cardVisual,
@@ -33,6 +43,7 @@ import {
   legsByPair,
   longDriveWarningText,
   weekdayLabel,
+  type ItemType,
   type WorkbenchDay,
   type WorkbenchItem,
   type WorkbenchLeg,
@@ -49,24 +60,33 @@ const ZOOM_STEP = 20
 
 type ZoomAction = 'out' | 'reset' | 'in'
 
-const VISUAL_CLASSES = {
+const CARD_TYPE_VISUAL: Record<ItemType, { bar: string; badge: string; icon: typeof Compass }> = {
+  attraction: {
+    bar: 'border-l-[#c26d4f]',
+    badge: 'bg-[#c26d4f]',
+    icon: Compass,
+  },
+  food: {
+    bar: 'border-l-[#d97706]',
+    badge: 'bg-[#d97706]',
+    icon: Utensils,
+  },
   traffic: {
     bar: 'border-l-[#4f6dc2]',
     badge: 'bg-[#4f6dc2]',
+    icon: Car,
   },
   stay: {
     bar: 'border-l-[#3f7d5c]',
     badge: 'bg-[#3f7d5c]',
-  },
-  attraction: {
-    bar: 'border-l-[#c26d4f]',
-    badge: 'bg-[#c26d4f]',
+    icon: BedDouble,
   },
   other: {
     bar: 'border-l-[#8a938d]',
     badge: 'bg-[#8a938d]',
+    icon: StickyNote,
   },
-} as const
+}
 
 export type CanvasColumnProps = {
   days: WorkbenchDay[]
@@ -628,7 +648,8 @@ export function CanvasCard({
   showAddButton?: boolean
   onToolbarAdd?: () => void
 }) {
-  const visual = VISUAL_CLASSES[cardVisual(item.type)]
+  const visual = CARD_TYPE_VISUAL[item.type] ?? CARD_TYPE_VISUAL[cardVisual(item.type)]
+  const TypeIcon = visual.icon
   const cover = item.images[0]?.url ?? null
   const isPlainText = item.poi === null && cover === null
   const [noteEditing, setNoteEditing] = useState(false)
@@ -688,7 +709,11 @@ export function CanvasCard({
         >
           {order}
         </span>
-        <span className={`rounded-[4px] px-[6px] py-[1px] text-[10px] text-white ${visual.badge}`}>
+        <span
+          data-card-type-badge={item.type}
+          className={`inline-flex items-center gap-[3px] rounded-[4px] px-[6px] py-[1px] text-[10px] text-white ${visual.badge}`}
+        >
+          <TypeIcon aria-hidden="true" className="h-[10px] w-[10px]" />
           {CARD_TYPE_LABEL[item.type]}
         </span>
         <span className="ml-auto flex items-center gap-[6px]">

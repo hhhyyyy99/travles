@@ -1,5 +1,5 @@
-@import "tailwindcss";
-@import "leaflet/dist/leaflet.css";
+@import 'tailwindcss';
+@import 'leaflet/dist/leaflet.css';
 
 /*
  * Design tokens from the legacy trip.css :root + one-off palette (note E §2),
@@ -13,7 +13,7 @@
   --color-line: #dce3de;
   --color-paper: #f8faf9;
   --color-red: #b75342;
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --breakpoint-sm: 720px;
   --breakpoint-md: 1050px;
   --breakpoint-lg: 1500px;
@@ -34,7 +34,7 @@
     margin: 0;
     background: var(--color-paper);
     color: var(--color-ink);
-    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
     font-size: 14px;
     line-height: 1.65;
     letter-spacing: 0;
@@ -136,13 +136,13 @@
   contain: layout paint;
 }
 
-[data-workbench-updating="true"] [data-canvas-card],
-[data-workbench-updating="true"] [data-list-stay] {
+[data-workbench-updating='true'] [data-canvas-card],
+[data-workbench-updating='true'] [data-list-stay] {
   animation: workbench-card-refresh 220ms ease-out both;
 }
 
-[data-workbench-updating="true"] [data-canvas-card]:nth-child(2n),
-[data-workbench-updating="true"] [data-list-stay]:nth-child(2n) {
+[data-workbench-updating='true'] [data-canvas-card]:nth-child(2n),
+[data-workbench-updating='true'] [data-list-stay]:nth-child(2n) {
   animation-delay: 30ms;
 }
 
@@ -213,13 +213,13 @@
     min-height: 89px;
     border-radius: 0;
   }
-  .day-button[aria-pressed="true"] {
+  .day-button[aria-pressed='true'] {
     background: #e9f0eb;
     border-radius: 6px;
     border-bottom-color: transparent;
   }
-  .day-button[aria-pressed="true"]::before {
-    content: "";
+  .day-button[aria-pressed='true']::before {
+    content: '';
     position: absolute;
     left: 0;
     height: 35px;
@@ -233,7 +233,7 @@
     width: 31px;
     flex-shrink: 0;
   }
-  .day-button[aria-pressed="true"] .day-num {
+  .day-button[aria-pressed='true'] .day-num {
     color: var(--color-green);
   }
   .day-copy {
@@ -728,7 +728,7 @@
     color: var(--color-green);
     font-size: 12px;
   }
-  #accommodation-backup-status[data-tone="error"] {
+  #accommodation-backup-status[data-tone='error'] {
     color: var(--color-red);
   }
   @media (max-width: 720px) {
@@ -1617,13 +1617,13 @@
     display: none;
   }
   .notes-grid summary::after {
-    content: "+";
+    content: '+';
     margin-left: auto;
     font-size: 19px;
     font-weight: 400;
   }
   .notes-grid details[open] summary::after {
-    content: "−";
+    content: '−';
   }
   .notes-grid summary svg {
     color: var(--color-green);
@@ -1681,7 +1681,7 @@
     background-image: none !important;
   }
   .leaflet-control-layers-toggle::after {
-    content: "图层";
+    content: '图层';
     display: grid;
     place-items: center;
     height: 100%;
@@ -2314,6 +2314,13 @@
   visibility: hidden;
   pointer-events: none;
 }
+.wb-poi-marker-dimmed .wb-poi-marker-dot {
+  opacity: 0.28;
+}
+.wb-poi-marker-active .wb-poi-marker-dot {
+  transform: scale(1.1);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
+}
 .wb-mileage-label-wrap {
   background: transparent;
   border: 0;
@@ -2328,6 +2335,9 @@
   padding: 2px 9px;
   border-radius: 999px;
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+}
+.wb-mileage-label-dimmed {
+  opacity: 0.35;
 }
 .wb-recommendation-marker {
   background: transparent;
@@ -2350,4 +2360,10 @@
 .wb-recommendation-marker-saved .wb-recommendation-marker-dot {
   border-color: #b75342;
   color: #b75342;
+}
+.wb-stash-marker .wb-stash-marker-dot {
+  min-width: 44px;
+  border-color: #d97706;
+  background: #fffbeb;
+  color: #b45309;
 }

@@ -10,7 +10,16 @@
  * see src/services/workbenchMap.ts for the drawing side.
  */
 
-import { crossDayTransfer, dayAccentColor, dayDateLabel, legQuality, legsByPair, weekdayLabel, type WorkbenchDay, type WorkbenchLeg } from './workbench'
+import {
+  crossDayTransfer,
+  dayAccentColor,
+  dayDateLabel,
+  legQuality,
+  legsByPair,
+  weekdayLabel,
+  type WorkbenchDay,
+  type WorkbenchLeg,
+} from './workbench'
 
 export type LatLng = [number, number]
 
@@ -42,7 +51,11 @@ export function dayItemsInOrder(day: WorkbenchDay): WorkbenchDay['items'] {
  * to a straight line between the two POIs; a gap without any geometry breaks
  * the chain and starts a new segment.
  */
-export function dayRouteSegments(day: WorkbenchDay, legs: WorkbenchLeg[], previousDay?: WorkbenchDay): LatLng[][] {
+export function dayRouteSegments(
+  day: WorkbenchDay,
+  legs: WorkbenchLeg[],
+  previousDay?: WorkbenchDay,
+): LatLng[][] {
   const lookup = legsByPair(legs)
   const items = dayItemsInOrder(day)
   const segments: LatLng[][] = []
@@ -86,7 +99,11 @@ export function dayRouteSegments(day: WorkbenchDay, legs: WorkbenchLeg[], previo
 }
 
 /** All draw coordinates for a day (segments flattened + POI points) — fit bounds input. */
-export function dayFitCoordinates(day: WorkbenchDay, legs: WorkbenchLeg[], previousDay?: WorkbenchDay): LatLng[] {
+export function dayFitCoordinates(
+  day: WorkbenchDay,
+  legs: WorkbenchLeg[],
+  previousDay?: WorkbenchDay,
+): LatLng[] {
   const points = dayRouteSegments(day, legs, previousDay).flat()
   for (const item of dayItemsInOrder(day)) {
     const coords = itemCoords(item)
@@ -101,7 +118,11 @@ export function tripFitCoordinates(days: WorkbenchDay[], legs: WorkbenchLeg[]): 
 }
 
 /** Sum of the leg distances between a day's adjacent items ("日里程"). */
-export function dayMileageKm(day: WorkbenchDay, legs: WorkbenchLeg[], previousDay?: WorkbenchDay): number {
+export function dayMileageKm(
+  day: WorkbenchDay,
+  legs: WorkbenchLeg[],
+  previousDay?: WorkbenchDay,
+): number {
   const lookup = legsByPair(legs)
   const items = dayItemsInOrder(day)
   let total = 0
@@ -120,7 +141,11 @@ export type RouteDisplayQuality = 'measured' | 'estimate' | 'pending'
  * Route quality for map labels. A missing/empty leg remains pending; a leg
  * without geometry is an estimate even when it has usable numeric metrics.
  */
-export function dayRouteQuality(day: WorkbenchDay, legs: WorkbenchLeg[], previousDay?: WorkbenchDay): RouteDisplayQuality {
+export function dayRouteQuality(
+  day: WorkbenchDay,
+  legs: WorkbenchLeg[],
+  previousDay?: WorkbenchDay,
+): RouteDisplayQuality {
   const lookup = legsByPair(legs)
   const items = dayItemsInOrder(day)
   let estimated = false
@@ -149,7 +174,8 @@ export function formatMileageLabel(
   const date = dayDateLabel(day.date) || `D${day.index + 1}`
   const weekday = weekdayLabel(day.date)
   const distance = Number.isFinite(km) ? Math.round(km) : 0
-  const distanceLabel = quality === 'pending' ? '待查询' : quality === 'estimate' ? `约 ${distance}km` : `${distance}km`
+  const distanceLabel =
+    quality === 'pending' ? '待查询' : quality === 'estimate' ? `约 ${distance}km` : `${distance}km`
   return `${date}${weekday ? ` ${weekday}` : ''} ${distanceLabel}`
 }
 
@@ -173,7 +199,9 @@ function haversineKm(a: LatLng, b: LatLng): number {
 export function bearingDeg(a: LatLng, b: LatLng): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180
   const y = Math.sin(toRad(b[1] - a[1])) * Math.cos(toRad(b[0]))
-  const x = Math.cos(toRad(a[0])) * Math.sin(toRad(b[0])) - Math.sin(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.cos(toRad(b[1] - a[1]))
+  const x =
+    Math.cos(toRad(a[0])) * Math.sin(toRad(b[0])) -
+    Math.sin(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.cos(toRad(b[1] - a[1]))
   return (Math.atan2(y, x) * 180) / Math.PI
 }
 
@@ -249,7 +277,11 @@ export function poiMarkersForDays(days: WorkbenchDay[]): PoiMarker[] {
  * already-visible (earlier in day/seq order) marker are hidden. Web-Mercator
  * pixel approximation, independent of container size.
  */
-export function hiddenByCollision(markers: PoiMarker[], zoom: number, thresholdPx = 26): Set<string> {
+export function hiddenByCollision(
+  markers: PoiMarker[],
+  zoom: number,
+  thresholdPx = 26,
+): Set<string> {
   const hidden = new Set<string>()
   if (markers.length < 2) return hidden
   const pixelsPerDeg = (256 * Math.pow(2, zoom)) / 360
@@ -266,4 +298,77 @@ export function hiddenByCollision(markers: PoiMarker[], zoom: number, thresholdP
     else visible.push(marker)
   }
   return hidden
+}
+
+export type RouteEmphasisState = 'normal' | 'active' | 'dimmed'
+
+export type RouteEmphasisStyle = {
+  state: RouteEmphasisState
+  casingWeight: number
+  casingOpacity: number
+  routeWeight: number
+  routeOpacity: number
+  chevronOpacity: number
+  markerOpacity: number
+}
+
+/** Resolve which day is currently emphasized by card selection or per-day map filter. */
+export function resolveActiveDayId(
+  days: WorkbenchDay[],
+  viewDayId: string | null,
+  selectedItemId: string | null,
+): string | null {
+  if (selectedItemId) {
+    for (const day of days) {
+      if (day.items.some((item) => item.id === selectedItemId)) return day.id
+    }
+  }
+  if (viewDayId && viewDayId !== 'all' && days.some((day) => day.id === viewDayId)) {
+    return viewDayId
+  }
+  return null
+}
+
+/** Visual weights/opacities for active vs inactive day routes and markers. */
+export function routeEmphasisStyle(dayId: string, activeDayId: string | null): RouteEmphasisStyle {
+  if (activeDayId === null) {
+    return {
+      state: 'normal',
+      casingWeight: 7,
+      casingOpacity: 0.9,
+      routeWeight: 4.5,
+      routeOpacity: 0.95,
+      chevronOpacity: 0.9,
+      markerOpacity: 1,
+    }
+  }
+  if (activeDayId === dayId) {
+    return {
+      state: 'active',
+      casingWeight: 8,
+      casingOpacity: 0.96,
+      routeWeight: 5.5,
+      routeOpacity: 0.98,
+      chevronOpacity: 0.98,
+      markerOpacity: 1,
+    }
+  }
+  return {
+    state: 'dimmed',
+    casingWeight: 5,
+    casingOpacity: 0.25,
+    routeWeight: 3.5,
+    routeOpacity: 0.28,
+    chevronOpacity: 0.25,
+    markerOpacity: 0.28,
+  }
+}
+
+export const DRAWER_MIN_HEIGHT = 160
+export const DRAWER_MAX_HEIGHT = 480
+export const DRAWER_DEFAULT_HEIGHT = 260
+
+export function clampDrawerHeight(height: number): number {
+  if (!Number.isFinite(height)) return DRAWER_DEFAULT_HEIGHT
+  return Math.round(Math.max(DRAWER_MIN_HEIGHT, Math.min(DRAWER_MAX_HEIGHT, height)))
 }
