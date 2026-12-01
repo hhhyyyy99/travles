@@ -53,10 +53,7 @@ export class DaysAdminRepository {
    * current last day (idx = max+1, date = latest date + 1 calendar day or
    * '' when the trip has no usable dates yet).
    */
-  async createDay(
-    tripId: string,
-    input: DayCreateInput = {},
-  ): Promise<DayWriteResult> {
+  async createDay(tripId: string, input: DayCreateInput = {}): Promise<DayWriteResult> {
     let rows: DayRow[]
     try {
       rows = await this.driver.listDayRows(tripId)
@@ -80,7 +77,8 @@ export class DaysAdminRepository {
     if (!colorResult.ok) return colorResult
 
     const metadata = DayMetadataSchema.safeParse(input)
-    if (!metadata.success) return { ok: false, error: '日程标题和备注必须是字符串', code: 'invalid' }
+    if (!metadata.success)
+      return { ok: false, error: '日程标题和备注必须是字符串', code: 'invalid' }
 
     const row: DayInsert = {
       ...readDayMetadata(metadata.data),
@@ -112,7 +110,8 @@ export class DaysAdminRepository {
     }
 
     const metadata = DayMetadataSchema.safeParse(patch)
-    if (!metadata.success) return { ok: false, error: '日程标题和备注必须是字符串', code: 'invalid' }
+    if (!metadata.success)
+      return { ok: false, error: '日程标题和备注必须是字符串', code: 'invalid' }
     const nextPatch: DayThemePatch = readDayMetadata(metadata.data)
     if (patch.theme !== undefined) {
       const themeResult = readTextField(patch.theme, MAX_THEME_LENGTH, '主题')
@@ -135,10 +134,13 @@ export class DaysAdminRepository {
     }
     return {
       ok: true,
-      day: mapAdminDay({
-        ...row,
-        ...nextPatch,
-      }, tripId),
+      day: mapAdminDay(
+        {
+          ...row,
+          ...nextPatch,
+        },
+        tripId,
+      ),
     }
   }
 
@@ -159,11 +161,18 @@ export class DaysAdminRepository {
 
     let removedItems = 0
     try {
-      const itemIds = await this.driver.listItemIdsForDay(dayId)
-      removedItems = Array.isArray(itemIds) ? itemIds.length : 0
-      await this.driver.deleteLegsForDay(dayId)
-      await this.driver.deleteItemsForDay(dayId)
-      await this.driver.deleteDayRow(dayId)
+      const runDelete = async (store: DaysAdminStoreDriver) => {
+        const itemIds = await store.listItemIdsForDay(dayId)
+        removedItems = Array.isArray(itemIds) ? itemIds.length : 0
+        await store.deleteLegsForDay(dayId)
+        await store.deleteItemsForDay(dayId)
+        await store.deleteDayRow(dayId)
+      }
+      if (this.driver.withTransaction) {
+        await this.driver.withTransaction(runDelete)
+      } else {
+        await runDelete(this.driver)
+      }
     } catch {
       return { ok: false, error: '删除失败', code: 'storage' }
     }
@@ -223,9 +232,11 @@ function readTextField(
   label: string,
 ): { ok: true; value: string } | { ok: false; error: string; code: DaysAdminErrorCode } {
   if (value === undefined) return { ok: true, value: '' }
-  if (typeof value !== 'string') return { ok: false, error: `${label}必须是字符串`, code: 'invalid' }
+  if (typeof value !== 'string')
+    return { ok: false, error: `${label}必须是字符串`, code: 'invalid' }
   const trimmed = value.trim()
-  if (trimmed.length > maxLength) return { ok: false, error: `${label}过长（最多 ${maxLength} 字）`, code: 'invalid' }
+  if (trimmed.length > maxLength)
+    return { ok: false, error: `${label}过长（最多 ${maxLength} 字）`, code: 'invalid' }
   return { ok: true, value: trimmed }
 }
 
