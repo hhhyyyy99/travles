@@ -15,7 +15,14 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { readActivityItemMetadata } from '@hailar/domain'
-import { LayoutGrid, List, MessageCircle, Map as MapIcon, PanelLeftClose, Sparkles } from 'lucide-react'
+import {
+  LayoutGrid,
+  List,
+  MessageCircle,
+  Map as MapIcon,
+  PanelLeftClose,
+  Sparkles,
+} from 'lucide-react'
 import {
   applyItemInsert,
   applyItemMove,
@@ -62,7 +69,13 @@ import ConfirmDialog from './ConfirmDialog'
 import MapPanel from './MapPanel'
 import ToolsRail from './ToolsRail'
 import ToolsPanel from './ToolsPanel'
-import { recommendationCardInput, stashCardInput, removeFromStash, type RecommendationPoi, type StashItem } from '../../domain/recommendations'
+import {
+  recommendationCardInput,
+  stashCardInput,
+  removeFromStash,
+  type RecommendationPoi,
+  type StashItem,
+} from '../../domain/recommendations'
 import { usePrint } from '../../hooks/usePrint'
 import WorkbenchPrintSheet, { type WorkbenchPrintSheetHandle } from './WorkbenchPrintSheet'
 
@@ -73,7 +86,15 @@ type LoadState =
 
 type MobilePane = 'chat' | 'canvas' | 'map'
 
-export default function WorkbenchPage({ tripId, onBack, initialPrompt }: { tripId: string; onBack: () => void; initialPrompt?: string }) {
+export default function WorkbenchPage({
+  tripId,
+  onBack,
+  initialPrompt,
+}: {
+  tripId: string
+  onBack: () => void
+  initialPrompt?: string
+}) {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const routeRefreshSequence = useRef(0)
   const routeRefreshInFlight = useRef<Promise<void> | null>(null)
@@ -126,7 +147,12 @@ export default function WorkbenchPage({ tripId, onBack, initialPrompt }: { tripI
     const requestSeq = ++canvasReadSeqRef.current
     const writeEpoch = localWriteEpochRef.current
     void fetchTripCanvas(tripId).then((result) => {
-      if (cancelled || requestSeq !== canvasReadSeqRef.current || writeEpoch !== localWriteEpochRef.current) return
+      if (
+        cancelled ||
+        requestSeq !== canvasReadSeqRef.current ||
+        writeEpoch !== localWriteEpochRef.current
+      )
+        return
       if (result.ok) setState({ status: 'ready', data: result.data })
       else setState({ status: 'error', error: result.error })
     })
@@ -157,24 +183,38 @@ export default function WorkbenchPage({ tripId, onBack, initialPrompt }: { tripI
         setCanvasSyncing(true)
         const requestSeq = ++canvasReadSeqRef.current
         const writeEpoch = localWriteEpochRef.current
-        void fetchTripCanvas(tripId).then((result) => {
-          if (!active || requestSeq !== canvasReadSeqRef.current || writeEpoch !== localWriteEpochRef.current) return
-          if (result.ok) setState({ status: 'ready', data: result.data })
-        }).finally(() => {
-          if (active && requestSeq === canvasReadSeqRef.current) setCanvasSyncing(false)
-        })
+        void fetchTripCanvas(tripId)
+          .then((result) => {
+            if (
+              !active ||
+              requestSeq !== canvasReadSeqRef.current ||
+              writeEpoch !== localWriteEpochRef.current
+            )
+              return
+            if (result.ok) setState({ status: 'ready', data: result.data })
+          })
+          .finally(() => {
+            if (active && requestSeq === canvasReadSeqRef.current) setCanvasSyncing(false)
+          })
       },
       onReconnect: () => {
         if (!active) return
         setCanvasSyncing(true)
         const requestSeq = ++canvasReadSeqRef.current
         const writeEpoch = localWriteEpochRef.current
-        void fetchTripCanvas(tripId).then((result) => {
-          if (!active || requestSeq !== canvasReadSeqRef.current || writeEpoch !== localWriteEpochRef.current) return
-          if (result.ok) setState({ status: 'ready', data: result.data })
-        }).finally(() => {
-          if (active && requestSeq === canvasReadSeqRef.current) setCanvasSyncing(false)
-        })
+        void fetchTripCanvas(tripId)
+          .then((result) => {
+            if (
+              !active ||
+              requestSeq !== canvasReadSeqRef.current ||
+              writeEpoch !== localWriteEpochRef.current
+            )
+              return
+            if (result.ok) setState({ status: 'ready', data: result.data })
+          })
+          .finally(() => {
+            if (active && requestSeq === canvasReadSeqRef.current) setCanvasSyncing(false)
+          })
       },
     })
     return () => {
@@ -186,7 +226,9 @@ export default function WorkbenchPage({ tripId, onBack, initialPrompt }: { tripI
   /** Local day-list patch on the ready state (no-op when not ready). */
   const patchDays = (update: (days: WorkbenchDay[]) => WorkbenchDay[]) => {
     setState((prev) =>
-      prev.status === 'ready' ? { ...prev, data: { ...prev.data, days: update(prev.data.days) } } : prev,
+      prev.status === 'ready'
+        ? { ...prev, data: { ...prev.data, days: update(prev.data.days) } }
+        : prev,
     )
   }
 
@@ -234,17 +276,20 @@ export default function WorkbenchPage({ tripId, onBack, initialPrompt }: { tripI
     setCanvasSyncing(true)
     const requestSeq = ++canvasReadSeqRef.current
     const writeEpoch = localWriteEpochRef.current
-    void fetchTripCanvas(tripId).then((result) => {
-      if (requestSeq !== canvasReadSeqRef.current || writeEpoch !== localWriteEpochRef.current) return
-      if (result.ok) {
-        setState({ status: 'ready', data: result.data })
-        requestRouteRefresh()
-      }
-      // Refetch failures keep the current canvas — the chat card still reports
-      // the write; a later event or manual refresh recovers.
-    }).finally(() => {
-      if (requestSeq === canvasReadSeqRef.current) setCanvasSyncing(false)
-    })
+    void fetchTripCanvas(tripId)
+      .then((result) => {
+        if (requestSeq !== canvasReadSeqRef.current || writeEpoch !== localWriteEpochRef.current)
+          return
+        if (result.ok) {
+          setState({ status: 'ready', data: result.data })
+          requestRouteRefresh()
+        }
+        // Refetch failures keep the current canvas — the chat card still reports
+        // the write; a later event or manual refresh recovers.
+      })
+      .finally(() => {
+        if (requestSeq === canvasReadSeqRef.current) setCanvasSyncing(false)
+      })
   }
 
   const withPendingMutation = async <T,>(task: () => Promise<T>): Promise<T> => {
@@ -288,51 +333,61 @@ export default function WorkbenchPage({ tripId, onBack, initialPrompt }: { tripI
       setProposalState({ status: 'applied', record: result.data.appliedPatch })
       handleTripPatched()
     } else {
-      setProposalState({ status: 'error', request: proposalState.request, error: result.error, proposal })
+      setProposalState({
+        status: 'error',
+        request: proposalState.request,
+        error: result.error,
+        proposal,
+      })
     }
   }
 
   // ---- Day management (ticket 10) -------------------------------------------
 
   /** Append a day; the server answers with the created day (next date). */
-  const handleAddDay = () => withPendingMutation(async () => {
-    setActionError('')
-    const result = await createWorkbenchDay(tripId)
-    if (!result.ok) {
-      setActionError(result.error)
-      return
-    }
-    patchDays((days) => [...days, result.data].sort((a, b) => a.index - b.index))
-  })
+  const handleAddDay = () =>
+    withPendingMutation(async () => {
+      setActionError('')
+      const result = await createWorkbenchDay(tripId)
+      if (!result.ok) {
+        setActionError(result.error)
+        return
+      }
+      patchDays((days) => [...days, result.data].sort((a, b) => a.index - b.index))
+    })
 
   /** Optimistic theme edit; reverts the day's theme when the write fails. */
-  const handleThemeSave = (dayId: string, theme: string) => withPendingMutation(async () => {
-    const previous = dataRef.current?.days.find((day) => day.id === dayId)?.theme ?? ''
-    setActionError('')
-    patchDays((days) => days.map((day) => (day.id === dayId ? { ...day, theme } : day)))
-    const result = await updateWorkbenchDay(tripId, dayId, { theme })
-    if (!result.ok) {
-      patchDays((days) => days.map((day) => (day.id === dayId ? { ...day, theme: previous } : day)))
-      setActionError(result.error)
-    }
-  })
+  const handleThemeSave = (dayId: string, theme: string) =>
+    withPendingMutation(async () => {
+      const previous = dataRef.current?.days.find((day) => day.id === dayId)?.theme ?? ''
+      setActionError('')
+      patchDays((days) => days.map((day) => (day.id === dayId ? { ...day, theme } : day)))
+      const result = await updateWorkbenchDay(tripId, dayId, { theme })
+      if (!result.ok) {
+        patchDays((days) =>
+          days.map((day) => (day.id === dayId ? { ...day, theme: previous } : day)),
+        )
+        setActionError(result.error)
+      }
+    })
 
   /** Optimistic day delete; restores the whole day (with its cards) on failure. */
   const handleDeleteDay = (day: WorkbenchDay) => setPendingDelete(day)
 
-  const confirmDeleteDay = () => withPendingMutation(async () => {
-    const day = pendingDelete
-    if (!day) return
-    setPendingDelete(null)
-    const snapshot = dataRef.current
-    setActionError('')
-    patchDays((days) => days.filter((entry) => entry.id !== day.id))
-    const result = await deleteWorkbenchDay(tripId, day.id)
-    if (!result.ok) {
-      if (snapshot) setState({ status: 'ready', data: snapshot })
-      setActionError(result.error)
-    }
-  })
+  const confirmDeleteDay = () =>
+    withPendingMutation(async () => {
+      const day = pendingDelete
+      if (!day) return
+      setPendingDelete(null)
+      const snapshot = dataRef.current
+      setActionError('')
+      patchDays((days) => days.filter((entry) => entry.id !== day.id))
+      const result = await deleteWorkbenchDay(tripId, day.id)
+      if (!result.ok) {
+        if (snapshot) setState({ status: 'ready', data: snapshot })
+        setActionError(result.error)
+      }
+    })
 
   const pendingDeleteLabel = pendingDelete
     ? `${pendingDelete.date ? pendingDelete.date : `D${pendingDelete.index + 1}`}${pendingDelete.theme ? ` ${pendingDelete.theme}` : ''}`
@@ -374,64 +429,76 @@ export default function WorkbenchPage({ tripId, onBack, initialPrompt }: { tripI
     days.flatMap((day) => day.items).find((item) => item.id === itemId)
 
   const handleMoveItem = (itemId: string, toDayId: string, toIndex: number) =>
-    withPendingMutation(() => runItemMutation(
-      dataRef.current,
-      () => patchDays((days) => applyItemMove(days, itemId, toDayId, toIndex)),
-      () => moveWorkbenchItem(tripId, itemId, { dayId: toDayId, index: toIndex }),
-      (data) => {
-        patchDays((days) => applyItemReplace(days, itemId, data.item))
-        patchLegs(data.legs)
-        requestRouteRefresh()
-      },
-    ))
-
-  const handleCopyItem = (itemId: string, toDayId: string, toIndex?: number) => withPendingMutation(async () => {
-    const snapshot = dataRef.current
-    const source = snapshot ? findItem(snapshot.days, itemId) : undefined
-    if (!source) return null
-    const temp: WorkbenchItem = { ...source, id: tempItemId('pending-copy'), dayId: toDayId, pending: true }
-    return runItemMutation(
-      snapshot,
-      () => patchDays((days) => applyItemInsert(days, temp, toDayId, toIndex)),
-      () => copyWorkbenchItem(tripId, itemId, { dayId: toDayId, index: toIndex }),
-      (data) => {
-        patchDays((days) => applyItemReplace(days, temp.id, data.item))
-        patchLegs(data.legs)
-        requestRouteRefresh()
-      },
+    withPendingMutation(() =>
+      runItemMutation(
+        dataRef.current,
+        () => patchDays((days) => applyItemMove(days, itemId, toDayId, toIndex)),
+        () => moveWorkbenchItem(tripId, itemId, { dayId: toDayId, index: toIndex }),
+        (data) => {
+          patchDays((days) => applyItemReplace(days, itemId, data.item))
+          patchLegs(data.legs)
+          requestRouteRefresh()
+        },
+      ),
     )
-  })
 
-  const handleCreateCard = (input: WorkbenchItemCreateInput): Promise<WorkbenchItem | null> => withPendingMutation(async () => {
-    const snapshot = dataRef.current
-    setAddCardDay(null)
-    const temp: WorkbenchItem = {
-      id: tempItemId('pending-add'),
-      dayId: input.dayId,
-      order: 0,
-      type: input.type ?? 'other',
-      title: input.title,
-      ...readActivityItemMetadata(input),
-      note: input.note ?? '',
-      poi: input.poi ?? null,
-      images: input.images ?? [],
-      pending: true,
-    }
-    const result = await runItemMutation(
-      snapshot,
-      () => patchDays((days) => applyItemInsert(days, temp, input.dayId, input.index)),
-      () => createWorkbenchItem(tripId, input),
-      (data) => {
-        patchDays((days) => applyItemReplace(days, temp.id, data.item))
-        patchLegs(data.legs)
-        requestRouteRefresh()
-      },
-    )
-    return result?.item ?? null
-  })
+  const handleCopyItem = (itemId: string, toDayId: string, toIndex?: number) =>
+    withPendingMutation(async () => {
+      const snapshot = dataRef.current
+      const source = snapshot ? findItem(snapshot.days, itemId) : undefined
+      if (!source) return null
+      const temp: WorkbenchItem = {
+        ...source,
+        id: tempItemId('pending-copy'),
+        dayId: toDayId,
+        pending: true,
+      }
+      return runItemMutation(
+        snapshot,
+        () => patchDays((days) => applyItemInsert(days, temp, toDayId, toIndex)),
+        () => copyWorkbenchItem(tripId, itemId, { dayId: toDayId, index: toIndex }),
+        (data) => {
+          patchDays((days) => applyItemReplace(days, temp.id, data.item))
+          patchLegs(data.legs)
+          requestRouteRefresh()
+        },
+      )
+    })
+
+  const handleCreateCard = (input: WorkbenchItemCreateInput): Promise<WorkbenchItem | null> =>
+    withPendingMutation(async () => {
+      const snapshot = dataRef.current
+      setAddCardDay(null)
+      const temp: WorkbenchItem = {
+        id: tempItemId('pending-add'),
+        dayId: input.dayId,
+        order: 0,
+        type: input.type ?? 'other',
+        title: input.title,
+        ...readActivityItemMetadata(input),
+        note: input.note ?? '',
+        poi: input.poi ?? null,
+        images: input.images ?? [],
+        pending: true,
+      }
+      const result = await runItemMutation(
+        snapshot,
+        () => patchDays((days) => applyItemInsert(days, temp, input.dayId, input.index)),
+        () => createWorkbenchItem(tripId, input),
+        (data) => {
+          patchDays((days) => applyItemReplace(days, temp.id, data.item))
+          patchLegs(data.legs)
+          requestRouteRefresh()
+        },
+      )
+      return result?.item ?? null
+    })
 
   /** Manual scheduling retains the existing two-request compensation flow. */
-  const scheduleCard = async (input: WorkbenchItemCreateInput, stashId?: string): Promise<boolean> => {
+  const scheduleCard = async (
+    input: WorkbenchItemCreateInput,
+    stashId?: string,
+  ): Promise<boolean> => {
     const created = await handleCreateCard(input)
     if (!created || !stashId) return created !== null
     const removed = await removeFromStash(tripId, stashId)
@@ -456,50 +523,66 @@ export default function WorkbenchPage({ tripId, onBack, initialPrompt }: { tripI
     return true
   }
 
-  const handleSchedulePoi = async (poi: RecommendationPoi, stashId?: string, dayId?: string, index?: number): Promise<boolean> => {
+  const handleSchedulePoi = async (
+    poi: RecommendationPoi,
+    stashId?: string,
+    dayId?: string,
+    index?: number,
+  ): Promise<boolean> => {
     const targetDayId = dayId ?? dataRef.current?.days[0]?.id
-    return targetDayId ? scheduleCard(recommendationCardInput(poi, targetDayId, index), stashId) : false
+    return targetDayId
+      ? scheduleCard(recommendationCardInput(poi, targetDayId, index), stashId)
+      : false
   }
 
-  const handleScheduleStash = async (item: StashItem, dayId?: string, index?: number): Promise<boolean> => {
+  const handleScheduleStash = async (
+    item: StashItem,
+    dayId?: string,
+    index?: number,
+  ): Promise<boolean> => {
     const targetDayId = dayId ?? dataRef.current?.days[0]?.id
     return targetDayId ? scheduleCard(stashCardInput(item, targetDayId, index), item.id) : false
   }
 
   const handleDeleteItem = (itemId: string) =>
-    withPendingMutation(() => runItemMutation(
-      dataRef.current,
-      () => patchDays((days) => applyItemRemove(days, itemId)),
-      () => deleteWorkbenchItem(tripId, itemId),
-      (data) => {
-        patchLegs(data.legs)
-        requestRouteRefresh()
-      },
-    ))
+    withPendingMutation(() =>
+      runItemMutation(
+        dataRef.current,
+        () => patchDays((days) => applyItemRemove(days, itemId)),
+        () => deleteWorkbenchItem(tripId, itemId),
+        (data) => {
+          patchLegs(data.legs)
+          requestRouteRefresh()
+        },
+      ),
+    )
 
   const handleNoteSave = (itemId: string, note: string) =>
-    withPendingMutation(() => runItemMutation(
-      dataRef.current,
-      () => patchDays((days) => applyItemPatch(days, itemId, { note })),
-      () => updateWorkbenchItem(tripId, itemId, { note }),
-      (data) => {
-        // Server normalization (e.g. image captions) wins on field edits.
-        patchDays((days) => applyItemReplace(days, itemId, data))
-      },
-    ))
-
-  const handleImageAdd = (itemId: string, url: string) => withPendingMutation(async () => {
-    const snapshot = dataRef.current
-    const current = snapshot ? findItem(snapshot.days, itemId) : undefined
-    if (!current) return
-    const images = [...current.images, { url, caption: '' }]
-    await runItemMutation(
-      snapshot,
-      () => patchDays((days) => applyItemPatch(days, itemId, { images })),
-      () => updateWorkbenchItem(tripId, itemId, { images }),
-      (data) => patchDays((days) => applyItemReplace(days, itemId, data)),
+    withPendingMutation(() =>
+      runItemMutation(
+        dataRef.current,
+        () => patchDays((days) => applyItemPatch(days, itemId, { note })),
+        () => updateWorkbenchItem(tripId, itemId, { note }),
+        (data) => {
+          // Server normalization (e.g. image captions) wins on field edits.
+          patchDays((days) => applyItemReplace(days, itemId, data))
+        },
+      ),
     )
-  })
+
+  const handleImageAdd = (itemId: string, url: string) =>
+    withPendingMutation(async () => {
+      const snapshot = dataRef.current
+      const current = snapshot ? findItem(snapshot.days, itemId) : undefined
+      if (!current) return
+      const images = [...current.images, { url, caption: '' }]
+      await runItemMutation(
+        snapshot,
+        () => patchDays((days) => applyItemPatch(days, itemId, { images })),
+        () => updateWorkbenchItem(tripId, itemId, { images }),
+        (data) => patchDays((days) => applyItemReplace(days, itemId, data)),
+      )
+    })
 
   const handleStaySave = (itemId: string, patch: WorkbenchItemPatch): Promise<boolean> =>
     withPendingMutation(async () => {
@@ -523,216 +606,263 @@ export default function WorkbenchPage({ tripId, onBack, initialPrompt }: { tripI
     if (refresh) void refresh.then(() => print())
     else print()
   }
-  const plannerInitialPrompt = initialPrompt ?? (state.status === 'ready' && state.data.trip.planningContext?.source !== 'guide'
-    ? state.data.trip.planningContext?.originalSentence : undefined)
+  const plannerInitialPrompt =
+    initialPrompt ??
+    (state.status === 'ready' && state.data.trip.planningContext?.source !== 'guide'
+      ? state.data.trip.planningContext?.originalSentence
+      : undefined)
 
   return (
     <>
       <div
-      className={`workbench-shell flex h-screen min-h-0 flex-col bg-paper text-ink ${compactViewport ? 'workbench-compact' : ''}`}
-      data-workbench-mode={compactViewport ? 'tabs' : 'columns'}
-      aria-busy={state.status === 'loading' || isBusy}
-    >
-      {state.status === 'ready' && (
-        <WorkbenchTopbar
-          trip={state.data.trip}
-          onBack={onBack}
-          onOptimize={() => void handleProposalRequest({ kind: 'optimize' })}
-          optimizing={proposalState.status === 'loading' && proposalState.request.kind === 'optimize'}
-          onPrint={printCurrentTrip}
-          onOpenStays={() => setStayEditorOpen(true)}
-        />
-      )}
-      {state.status !== 'ready' && (
-        <header className="flex h-[60px] shrink-0 items-center gap-[16px] border-b border-line bg-white px-[16px]">
-          <button
-            id="workbench-back"
-            type="button"
-            title="返回行程列表"
-            aria-label="返回行程列表"
-            onClick={onBack}
-            className="grid h-[36px] w-[36px] place-items-center rounded-[5px] border border-line text-muted hover:border-green hover:text-green transition-colors"
-          >
-            ←
-          </button>
-          {state.status === 'loading' && <span className="text-[13px] text-muted">加载行程中…</span>}
-          {state.status === 'error' && (
-            <span id="workbench-load-error" className="text-[13px] text-red">
-              {state.error}
-            </span>
-          )}
-        </header>
-      )}
-
-      {compactViewport && <MobileWorkbenchTabs active={mobilePane} onChange={setMobilePane} />}
-
-      <div className={`flex min-h-0 flex-1 ${compactViewport ? 'flex-col' : ''}`} data-workbench-panels>
-        {/* 左栏 AI —— 可拖拽调宽、可收起 */}
-        {aiVisible ? (
-          <>
-            <div
-              id="workbench-column-ai"
-              className={`flex min-h-0 shrink-0 flex-col border-r border-line bg-white ${compactViewport ? 'w-full flex-1 border-r-0' : ''}`}
-              style={compactViewport ? undefined : { width: layout.aiWidth }}
+        className={`workbench-shell flex h-screen min-h-0 flex-col bg-paper text-ink ${compactViewport ? 'workbench-compact' : ''}`}
+        data-workbench-mode={compactViewport ? 'tabs' : 'columns'}
+        aria-busy={state.status === 'loading' || isBusy}
+      >
+        {state.status === 'ready' && (
+          <WorkbenchTopbar
+            trip={state.data.trip}
+            onBack={onBack}
+            onOptimize={() => void handleProposalRequest({ kind: 'optimize' })}
+            optimizing={
+              proposalState.status === 'loading' && proposalState.request.kind === 'optimize'
+            }
+            onPrint={printCurrentTrip}
+            onOpenStays={() => setStayEditorOpen(true)}
+          />
+        )}
+        {state.status !== 'ready' && (
+          <header className="flex h-[60px] shrink-0 items-center gap-[16px] border-b border-line bg-white px-[16px]">
+            <button
+              id="workbench-back"
+              type="button"
+              title="返回行程列表"
+              aria-label="返回行程列表"
+              onClick={onBack}
+              className="grid h-[36px] w-[36px] place-items-center rounded-[5px] border border-line text-muted hover:border-green hover:text-green transition-colors"
             >
-              <ChatPanel
+              ←
+            </button>
+            {state.status === 'loading' && (
+              <span className="text-[13px] text-muted">加载行程中…</span>
+            )}
+            {state.status === 'error' && (
+              <span id="workbench-load-error" className="text-[13px] text-red">
+                {state.error}
+              </span>
+            )}
+          </header>
+        )}
+
+        {compactViewport && <MobileWorkbenchTabs active={mobilePane} onChange={setMobilePane} />}
+
+        <div
+          className={`flex min-h-0 flex-1 ${compactViewport ? 'flex-col' : ''}`}
+          data-workbench-panels
+        >
+          {/* 左栏 AI —— 可拖拽调宽、可收起 */}
+          {aiVisible ? (
+            <>
+              <div
+                id="workbench-column-ai"
+                className={`flex min-h-0 shrink-0 flex-col border-r border-line bg-white ${compactViewport ? 'w-full flex-1 border-r-0' : ''}`}
+                style={compactViewport ? undefined : { width: layout.aiWidth }}
+              >
+                <ChatPanel
+                  tripId={tripId}
+                  initialPrompt={plannerInitialPrompt}
+                  onCollapse={() => toggle('ai')}
+                  onFocusPoi={setMapFocus}
+                  onTripPatched={handleTripPatched}
+                  proposalState={proposalState}
+                  onRequestProposal={(request) => void handleProposalRequest(request)}
+                  onApplyProposal={() => void handleProposalApply()}
+                  onCancelProposal={handleProposalCancel}
+                  onRetryProposal={handleProposalRetry}
+                />
+              </div>
+              {!compactViewport && <AiResizeHandle width={layout.aiWidth} onResize={resizeAi} />}
+            </>
+          ) : (
+            <CollapsedRail
+              id="workbench-rail-ai"
+              label="圆周 AI"
+              icon={<MessageCircle aria-hidden="true" className="w-[16px]" />}
+              onExpand={() => toggle('ai')}
+            />
+          )}
+
+          {/* 中栏 行程画布 —— 可收起 */}
+          {canvasVisible ? (
+            <div
+              id="workbench-column-canvas"
+              className={`flex min-h-0 min-w-0 flex-1 flex-col ${compactViewport ? 'w-full' : ''}`}
+            >
+              <div className="flex shrink-0 items-center border-b border-line bg-white px-[14px] py-[8px] text-[13px] font-[550]">
+                行程画布
+                <ViewToggle view={layout.view} onChange={setView} />
+                {isBusy && (
+                  <span
+                    data-workbench-syncing
+                    className="ml-[10px] inline-flex items-center gap-[5px] text-[11px] font-normal text-muted"
+                    aria-live="polite"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="workbench-spinner h-[11px] w-[11px] rounded-full border-2 border-line border-t-green"
+                    />
+                    正在同步路线
+                  </span>
+                )}
+                <button
+                  type="button"
+                  data-action="collapse-canvas"
+                  title="收起画布栏"
+                  aria-label="收起画布栏"
+                  onClick={() => toggle('canvas')}
+                  className="ml-auto grid h-[28px] w-[28px] place-items-center rounded-[5px] border border-line text-muted hover:border-green hover:text-green transition-colors"
+                >
+                  <PanelLeftClose aria-hidden="true" className="w-[14px]" />
+                </button>
+              </div>
+              {actionError && (
+                <p
+                  data-workbench-action-error
+                  className="shrink-0 bg-[#fdf3f1] px-[14px] py-[6px] text-[12px] text-[#b75342]"
+                >
+                  {actionError}
+                </p>
+              )}
+              {state.status === 'ready' ? (
+                <div
+                  className="flex min-h-0 min-w-0 flex-1"
+                  data-workbench-updating={canvasSyncing || undefined}
+                >
+                  {/* 画布左缘「工具」入口 + 停靠面板（ticket 14） */}
+                  <ToolsRail active={toolsOpen} onToggle={toggleTools} />
+                  {toolsOpen !== null && (
+                    <ToolsPanel
+                      tripId={tripId}
+                      panel={toolsOpen}
+                      days={state.data.days}
+                      onClose={closeTools}
+                    />
+                  )}
+                  {layout.view === 'list' ? (
+                    <ListViewColumn
+                      days={state.data.days}
+                      legs={state.data.legs}
+                      onAddDay={handleAddDay}
+                      onThemeSave={handleThemeSave}
+                      onDeleteDay={handleDeleteDay}
+                      onOptimizeDay={(day) =>
+                        void handleProposalRequest({ kind: 'day-optimize', dayId: day.id })
+                      }
+                      syncing={isBusy}
+                      onCardClick={setSelectedItemId}
+                      highlightItemId={selectedItemId}
+                    />
+                  ) : (
+                    <CanvasColumn
+                      days={state.data.days}
+                      legs={state.data.legs}
+                      onAddDay={handleAddDay}
+                      onThemeSave={handleThemeSave}
+                      onDeleteDay={handleDeleteDay}
+                      onOptimizeDay={(day) =>
+                        void handleProposalRequest({ kind: 'day-optimize', dayId: day.id })
+                      }
+                      onCardClick={setSelectedItemId}
+                      highlightItemId={selectedItemId}
+                      onMoveItem={handleMoveItem}
+                      onCopyItem={handleCopyItem}
+                      onDeleteItem={handleDeleteItem}
+                      onAddCard={setAddCardDay}
+                      onDropStash={(item, dayId, index) =>
+                        void handleScheduleStash(item, dayId, index)
+                      }
+                      onNoteSave={handleNoteSave}
+                      onImageAdd={handleImageAdd}
+                      syncing={isBusy}
+                    />
+                  )}
+                </div>
+              ) : (
+                <WorkbenchLoadingSkeleton
+                  error={state.status === 'error' ? state.error : undefined}
+                />
+              )}
+            </div>
+          ) : (
+            <CollapsedRail
+              id="workbench-rail-canvas"
+              label="行程画布"
+              icon={<Sparkles aria-hidden="true" className="w-[16px]" />}
+              onExpand={() => toggle('canvas')}
+            />
+          )}
+
+          {/* 右栏 地图 —— 可收起（ticket 05：真实路线投影 + 画布联动） */}
+          {mapVisible ? (
+            <div
+              id="workbench-column-map"
+              className={`flex min-h-0 shrink-0 flex-col border-l border-line bg-white ${compactViewport ? 'w-full flex-1 border-l-0' : 'w-[320px]'}`}
+            >
+              <MapPanel
                 tripId={tripId}
-                initialPrompt={plannerInitialPrompt}
-                onCollapse={() => toggle('ai')}
-                onFocusPoi={setMapFocus}
-                onTripPatched={handleTripPatched}
-                proposalState={proposalState}
-                onRequestProposal={(request) => void handleProposalRequest(request)}
-                onApplyProposal={() => void handleProposalApply()}
-                onCancelProposal={handleProposalCancel}
-                onRetryProposal={handleProposalRetry}
+                days={state.status === 'ready' ? state.data.days : []}
+                legs={state.status === 'ready' ? state.data.legs : []}
+                selectedItemId={selectedItemId}
+                onSelectItem={setSelectedItemId}
+                onCollapse={() => toggle('map')}
+                focus={mapFocus}
+                onSchedulePoi={handleSchedulePoi}
+                onScheduleStash={handleScheduleStash}
+                syncing={isBusy}
               />
             </div>
-            {!compactViewport && <AiResizeHandle width={layout.aiWidth} onResize={resizeAi} />}
-          </>
-        ) : (
-          <CollapsedRail
-            id="workbench-rail-ai"
-            label="圆周 AI"
-            icon={<MessageCircle aria-hidden="true" className="w-[16px]" />}
-            onExpand={() => toggle('ai')}
-          />
-        )}
-
-        {/* 中栏 行程画布 —— 可收起 */}
-        {canvasVisible ? (
-          <div id="workbench-column-canvas" className={`flex min-h-0 min-w-0 flex-1 flex-col ${compactViewport ? 'w-full' : ''}`}>
-            <div className="flex shrink-0 items-center border-b border-line bg-white px-[14px] py-[8px] text-[13px] font-[550]">
-              行程画布
-              <ViewToggle view={layout.view} onChange={setView} />
-              {isBusy && (
-                <span data-workbench-syncing className="ml-[10px] inline-flex items-center gap-[5px] text-[11px] font-normal text-muted" aria-live="polite">
-                  <span aria-hidden="true" className="workbench-spinner h-[11px] w-[11px] rounded-full border-2 border-line border-t-green" />
-                  正在同步路线
-                </span>
-              )}
-              <button
-                type="button"
-                data-action="collapse-canvas"
-                title="收起画布栏"
-                aria-label="收起画布栏"
-                onClick={() => toggle('canvas')}
-                className="ml-auto grid h-[28px] w-[28px] place-items-center rounded-[5px] border border-line text-muted hover:border-green hover:text-green transition-colors"
-              >
-                <PanelLeftClose aria-hidden="true" className="w-[14px]" />
-              </button>
-            </div>
-            {actionError && (
-              <p data-workbench-action-error className="shrink-0 bg-[#fdf3f1] px-[14px] py-[6px] text-[12px] text-[#b75342]">
-                {actionError}
-              </p>
-            )}
-            {state.status === 'ready' ? (
-              <div className="flex min-h-0 min-w-0 flex-1" data-workbench-updating={canvasSyncing || undefined}>
-                {/* 画布左缘「工具」入口 + 停靠面板（ticket 14） */}
-                <ToolsRail active={toolsOpen} onToggle={toggleTools} />
-                {toolsOpen !== null && (
-                  <ToolsPanel tripId={tripId} panel={toolsOpen} days={state.data.days} onClose={closeTools} />
-                )}
-                {layout.view === 'list' ? (
-                  <ListViewColumn
-                    days={state.data.days}
-                    legs={state.data.legs}
-                    onAddDay={handleAddDay}
-                    onThemeSave={handleThemeSave}
-                    onDeleteDay={handleDeleteDay}
-                    onOptimizeDay={(day) => void handleProposalRequest({ kind: 'day-optimize', dayId: day.id })}
-                    syncing={isBusy}
-                    onCardClick={setSelectedItemId}
-                    highlightItemId={selectedItemId}
-                  />
-                ) : (
-                  <CanvasColumn
-                    days={state.data.days}
-                    legs={state.data.legs}
-                    onAddDay={handleAddDay}
-                    onThemeSave={handleThemeSave}
-                    onDeleteDay={handleDeleteDay}
-                    onOptimizeDay={(day) => void handleProposalRequest({ kind: 'day-optimize', dayId: day.id })}
-                    onCardClick={setSelectedItemId}
-                    highlightItemId={selectedItemId}
-                    onMoveItem={handleMoveItem}
-                    onCopyItem={handleCopyItem}
-                    onDeleteItem={handleDeleteItem}
-                    onAddCard={setAddCardDay}
-                    onDropStash={(item, dayId, index) => void handleScheduleStash(item, dayId, index)}
-                    onNoteSave={handleNoteSave}
-                    onImageAdd={handleImageAdd}
-                    syncing={isBusy}
-                  />
-                )}
-              </div>
-            ) : (
-              <WorkbenchLoadingSkeleton error={state.status === 'error' ? state.error : undefined} />
-            )}
-          </div>
-        ) : (
-          <CollapsedRail
-            id="workbench-rail-canvas"
-            label="行程画布"
-            icon={<Sparkles aria-hidden="true" className="w-[16px]" />}
-            onExpand={() => toggle('canvas')}
-          />
-        )}
-
-        {/* 右栏 地图 —— 可收起（ticket 05：真实路线投影 + 画布联动） */}
-        {mapVisible ? (
-          <div
-            id="workbench-column-map"
-            className={`flex min-h-0 shrink-0 flex-col border-l border-line bg-white ${compactViewport ? 'w-full flex-1 border-l-0' : 'w-[320px]'}`}
-          >
-            <MapPanel
-              tripId={tripId}
-              days={state.status === 'ready' ? state.data.days : []}
-              legs={state.status === 'ready' ? state.data.legs : []}
-              selectedItemId={selectedItemId}
-              onSelectItem={setSelectedItemId}
-              onCollapse={() => toggle('map')}
-              focus={mapFocus}
-              onSchedulePoi={handleSchedulePoi}
-              onScheduleStash={handleScheduleStash}
-              syncing={isBusy}
+          ) : (
+            <CollapsedRail
+              id="workbench-rail-map"
+              label="路线地图"
+              icon={<MapIcon aria-hidden="true" className="w-[16px]" />}
+              onExpand={() => toggle('map')}
             />
-          </div>
-        ) : (
-          <CollapsedRail
-            id="workbench-rail-map"
-            label="路线地图"
-            icon={<MapIcon aria-hidden="true" className="w-[16px]" />}
-            onExpand={() => toggle('map')}
+          )}
+        </div>
+
+        {/* 添加卡片（ticket 09）——搜索 POI 或自由文本，两种模式 */}
+        {state.status === 'ready' && addCardDay !== null && (
+          <AddCardDialog
+            tripId={tripId}
+            days={state.data.days}
+            defaultDayId={addCardDay}
+            onSubmit={(input) => void handleCreateCard(input)}
+            onClose={() => setAddCardDay(null)}
           />
         )}
-      </div>
 
-      {/* 添加卡片（ticket 09）——搜索 POI 或自由文本，两种模式 */}
-      {state.status === 'ready' && addCardDay !== null && (
-        <AddCardDialog
+        {/* 删天确认（ticket 10）——明确提示该天的卡片会一并删除 */}
+        <ConfirmDialog
+          open={pendingDelete !== null}
+          title="删除这一天？"
+          message={
+            pendingDelete
+              ? `确定删除「${pendingDeleteLabel}」吗？这一天内的 ${pendingDelete.items.length} 张卡片会一并删除，且无法撤销。`
+              : ''
+          }
+          onConfirm={confirmDeleteDay}
+          onCancel={() => setPendingDelete(null)}
+        />
+      </div>
+      {state.status === 'ready' && (
+        <WorkbenchPrintSheet
+          ref={printSheetRef}
+          trip={state.data.trip}
           days={state.data.days}
-          defaultDayId={addCardDay}
-          onSubmit={(input) => void handleCreateCard(input)}
-          onClose={() => setAddCardDay(null)}
+          legs={state.data.legs}
         />
       )}
-
-      {/* 删天确认（ticket 10）——明确提示该天的卡片会一并删除 */}
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        title="删除这一天？"
-        message={
-          pendingDelete
-            ? `确定删除「${pendingDeleteLabel}」吗？这一天内的 ${pendingDelete.items.length} 张卡片会一并删除，且无法撤销。`
-            : ''
-        }
-        onConfirm={confirmDeleteDay}
-        onCancel={() => setPendingDelete(null)}
-      />
-      </div>
-      {state.status === 'ready' && <WorkbenchPrintSheet ref={printSheetRef} trip={state.data.trip} days={state.data.days} legs={state.data.legs} />}
       {state.status === 'ready' && stayEditorOpen && (
         <StayEditor
           days={state.data.days}
@@ -744,9 +874,19 @@ export default function WorkbenchPage({ tripId, onBack, initialPrompt }: { tripI
   )
 }
 
-function MobileWorkbenchTabs({ active, onChange }: { active: MobilePane; onChange: (pane: MobilePane) => void }) {
+function MobileWorkbenchTabs({
+  active,
+  onChange,
+}: {
+  active: MobilePane
+  onChange: (pane: MobilePane) => void
+}) {
   const tabs: { id: MobilePane; label: string; icon: React.ReactNode }[] = [
-    { id: 'chat', label: '圆周 AI', icon: <MessageCircle aria-hidden="true" className="w-[15px]" /> },
+    {
+      id: 'chat',
+      label: '圆周 AI',
+      icon: <MessageCircle aria-hidden="true" className="w-[15px]" />,
+    },
     { id: 'canvas', label: '行程画布', icon: <Sparkles aria-hidden="true" className="w-[15px]" /> },
     { id: 'map', label: '路线地图', icon: <MapIcon aria-hidden="true" className="w-[15px]" /> },
   ]
@@ -781,18 +921,30 @@ function MobileWorkbenchTabs({ active, onChange }: { active: MobilePane; onChang
 function WorkbenchLoadingSkeleton({ error }: { error?: string }) {
   if (error) {
     return (
-      <div id="workbench-loading" data-workbench-loading className="flex flex-1 flex-col items-center justify-center gap-[12px] px-[20px] text-center text-[13px] text-red">
+      <div
+        id="workbench-loading"
+        data-workbench-loading
+        className="flex flex-1 flex-col items-center justify-center gap-[12px] px-[20px] text-center text-[13px] text-red"
+      >
         <p data-workbench-load-error>{error}</p>
         <p className="text-[12px] text-muted">请返回行程列表后重试。</p>
       </div>
     )
   }
   return (
-    <div id="workbench-loading" data-workbench-loading className="flex min-h-0 flex-1 flex-col gap-[14px] overflow-hidden p-[16px]" aria-live="polite">
+    <div
+      id="workbench-loading"
+      data-workbench-loading
+      className="flex min-h-0 flex-1 flex-col gap-[14px] overflow-hidden p-[16px]"
+      aria-live="polite"
+    >
       <div data-workbench-skeleton className="h-[18px] w-[38%] rounded-[4px] bg-line/70" />
       <div className="grid min-h-0 flex-1 gap-[12px] sm:grid-cols-2">
         {[0, 1].map((column) => (
-          <div key={column} className="flex min-h-[220px] flex-col gap-[12px] rounded-[8px] border border-line bg-white p-[12px]">
+          <div
+            key={column}
+            className="flex min-h-[220px] flex-col gap-[12px] rounded-[8px] border border-line bg-white p-[12px]"
+          >
             <div className="h-[16px] w-[45%] rounded-[4px] bg-line/70" />
             {[0, 1, 2].map((row) => (
               <div key={row} className="h-[56px] shrink-0 rounded-[6px] bg-paper">
@@ -810,9 +962,18 @@ function WorkbenchLoadingSkeleton({ error }: { error?: string }) {
 }
 
 /** 画布 / 列表 二态切换器（ticket 10），选择按行程记忆。 */
-function ViewToggle({ view, onChange }: { view: WorkbenchView; onChange: (view: WorkbenchView) => void }) {
+function ViewToggle({
+  view,
+  onChange,
+}: {
+  view: WorkbenchView
+  onChange: (view: WorkbenchView) => void
+}) {
   return (
-    <span id="workbench-view-toggle" className="ml-[12px] flex items-center gap-[2px] rounded-[6px] border border-line p-[2px]">
+    <span
+      id="workbench-view-toggle"
+      className="ml-[12px] flex items-center gap-[2px] rounded-[6px] border border-line p-[2px]"
+    >
       <button
         type="button"
         data-action="view-canvas"
@@ -856,7 +1017,10 @@ function CollapsedRail({
   onExpand: () => void
 }) {
   return (
-    <div id={id} className="flex w-[44px] shrink-0 flex-col items-center gap-[10px] border-r border-line bg-white py-[12px]">
+    <div
+      id={id}
+      className="flex w-[44px] shrink-0 flex-col items-center gap-[10px] border-r border-line bg-white py-[12px]"
+    >
       <button
         type="button"
         data-action="expand"

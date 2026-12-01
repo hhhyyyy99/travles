@@ -6,7 +6,13 @@
  */
 import L from 'leaflet'
 import { escapeHtml } from '../domain/amapUtils'
-import { routeTicks, type LatLng, type PoiMarker, type RouteTick } from '../domain/workbenchMap'
+import {
+  routeEmphasisStyle,
+  routeTicks,
+  type LatLng,
+  type PoiMarker,
+  type RouteTick,
+} from '../domain/workbenchMap'
 import type { RouteMapHandle } from './map'
 import { routeMidpoint } from './map'
 
@@ -41,44 +47,78 @@ function chevron(tick: RouteTick): [LatLng, LatLng, LatLng] {
  * Each day's mileage label is rendered persistently at its route midpoint
  * (PRD §4.3「每日路线中点悬浮日程标签」), rather than only on hover.
  */
-export function renderWorkbenchRoutes(handle: RouteMapHandle, days: WorkbenchRouteDay[]): void {
+export function renderWorkbenchRoutes(
+  handle: RouteMapHandle,
+  days: WorkbenchRouteDay[],
+  activeDayId: string | null = null,
+): void {
   handle.workbenchRouteLayer.clearLayers()
   handle.workbenchLabelLayer.clearLayers()
+  const activePolylines: L.Polyline[] = []
   for (const day of days) {
+    const emphasis = routeEmphasisStyle(day.dayId, activeDayId)
+    const stateClass =
+      emphasis.state === 'active'
+        ? ' wb-route-active'
+        : emphasis.state === 'dimmed'
+          ? ' wb-route-dimmed'
+          : ''
     for (const segment of day.segments) {
       if (segment.length < 2) continue
-      L.polyline(segment, { color: '#ffffff', weight: 7, opacity: 0.9 }).addTo(handle.workbenchRouteLayer)
-      L.polyline(segment, {
-        color: day.color,
-        weight: 4.5,
-        opacity: 0.95,
-        className: `wb-route wb-route-${day.dayId}`,
+      const casing = L.polyline(segment, {
+        color: '#ffffff',
+        weight: emphasis.casingWeight,
+        opacity: emphasis.casingOpacity,
       }).addTo(handle.workbenchRouteLayer)
+      const route = L.polyline(segment, {
+        color: day.color,
+        weight: emphasis.routeWeight,
+        opacity: emphasis.routeOpacity,
+        className: `wb-route wb-route-${day.dayId}${stateClass}`,
+      }).addTo(handle.workbenchRouteLayer)
+      if (emphasis.state === 'active') activePolylines.push(casing, route)
       for (const tick of routeTicks(segment, 30)) {
         const [wingA, tip, wingB] = chevron(tick)
-        L.polyline([wingA, tip, wingB], { color: day.color, weight: 2, opacity: 0.9, interactive: false }).addTo(
-          handle.workbenchRouteLayer,
-        )
+        const arrow = L.polyline([wingA, tip, wingB], {
+          color: day.color,
+          weight: 2,
+          opacity: emphasis.chevronOpacity,
+          interactive: false,
+        }).addTo(handle.workbenchRouteLayer)
+        if (emphasis.state === 'active') activePolylines.push(arrow)
       }
     }
-    addMileageLabel(handle, day)
+    addMileageLabel(handle, day, emphasis.state)
+  }
+  for (const layer of activePolylines) {
+    layer.bringToFront()
   }
 }
 
 /** Persistent per-day mileage label at the route's midpoint (day-color matched). */
-function addMileageLabel(handle: RouteMapHandle, day: WorkbenchRouteDay): void {
+function addMileageLabel(
+  handle: RouteMapHandle,
+  day: WorkbenchRouteDay,
+  state: 'normal' | 'active' | 'dimmed' = 'normal',
+): void {
   const flat = day.segments.flat()
   if (flat.length < 2) return
+  const stateClass =
+    state === 'active'
+      ? ' wb-mileage-label-active'
+      : state === 'dimmed'
+        ? ' wb-mileage-label-dimmed'
+        : ''
   L.marker(routeMidpoint(flat), {
     icon: L.divIcon({
       className: 'wb-mileage-label-wrap',
-      html: `<span class="wb-mileage-label" data-mileage-day="${day.dayId}" style="--wb-day-color:${day.color}">${escapeHtml(day.mileageLabel)}</span>`,
+      html: `<span class="wb-mileage-label${stateClass}" data-mileage-day="${day.dayId}" data-route-state="${state}" style="--wb-day-color:${day.color}">${escapeHtml(day.mileageLabel)}</span>`,
       iconSize: [0, 0],
       iconAnchor: [0, 14],
     }),
     keyboard: false,
     interactive: false,
-    zIndexOffset: 700,
+    zIndexOffset: state === 'active' ? 750 : state === 'dimmed' ? 650 : 700,
   }).addTo(handle.workbenchLabelLayer)
 }
 
@@ -90,18 +130,32 @@ export function renderWorkbenchPois(
   handle: RouteMapHandle,
   pois: WorkbenchPoiRender[],
   onPoiClick: (itemId: string) => void,
+  activeDayId: string | null = null,
 ): void {
   handle.workbenchPoiLayer.clearLayers()
   for (const poi of pois) {
+    const emphasis = routeEmphasisStyle(poi.dayId, activeDayId)
+    const stateClass =
+      emphasis.state === 'active'
+        ? ' wb-poi-marker-active'
+        : emphasis.state === 'dimmed'
+          ? ' wb-poi-marker-dimmed'
+          : ''
     const marker = L.marker([poi.lat, poi.lng], {
       icon: L.divIcon({
-        className: `wb-poi-marker${poi.hidden ? ' poi-marker-name--hidden-by-collision' : ''}`,
-        html: `<span class="wb-poi-marker-dot" data-poi-marker="${poi.itemId}" style="--wb-day-color:${poi.color}">${poi.seq}</span>`,
+        className: `wb-poi-marker${stateClass}${poi.hidden ? ' poi-marker-name--hidden-by-collision' : ''}`,
+        html: `<span class="wb-poi-marker-dot" data-poi-marker="${poi.itemId}" data-poi-state="${emphasis.state}" style="--wb-day-color:${poi.color}">${poi.seq}</span>`,
         iconSize: [22, 22],
         iconAnchor: [11, 11],
       }),
       keyboard: false,
-      zIndexOffset: poi.hidden ? 0 : 600,
+      zIndexOffset: poi.hidden
+        ? 0
+        : emphasis.state === 'active'
+          ? 650
+          : emphasis.state === 'dimmed'
+            ? 500
+            : 600,
     })
     if (!poi.hidden) marker.on('click', () => onPoiClick(poi.itemId))
     marker.addTo(handle.workbenchPoiLayer)
@@ -124,7 +178,8 @@ export function focusWorkbenchPoi(handle: RouteMapHandle, coords: LatLng, zoom =
   if (!hasUsableCoords(coords)) return false
   const map = handle.map
   const reduceMotion =
-    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
   if (reduceMotion) {
     map.setView(coords, zoom, { animate: false })
     return true

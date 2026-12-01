@@ -74,14 +74,21 @@ export default function ListViewColumn({
     : undefined
 
   return (
-    <div id="workbench-list" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper" aria-busy={syncing}>
+    <div
+      id="workbench-list"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper"
+      aria-busy={syncing}
+    >
       {syncing && (
         <div
           data-list-syncing
           className="pointer-events-none absolute right-[14px] top-[58px] z-[10] inline-flex items-center gap-[5px] rounded-[5px] border border-line bg-white/95 px-[8px] py-[4px] text-[11px] text-muted shadow-sm"
           aria-live="polite"
         >
-          <span aria-hidden="true" className="workbench-spinner h-[11px] w-[11px] rounded-full border-2 border-line border-t-green" />
+          <span
+            aria-hidden="true"
+            className="workbench-spinner h-[11px] w-[11px] rounded-full border-2 border-line border-t-green"
+          />
           路线重算中…
         </div>
       )}
@@ -102,7 +109,9 @@ export default function ListViewColumn({
               data-list-tab={day.id}
               onClick={() => setSelectedId(day.id)}
               className={`flex shrink-0 items-center gap-[6px] rounded-[6px] border px-[10px] py-[4px] text-[12px] transition-colors ${
-                active ? 'border-green bg-green/10 text-ink' : 'border-line bg-white text-muted hover:text-ink'
+                active
+                  ? 'border-green bg-green/10 text-ink'
+                  : 'border-line bg-white text-muted hover:text-ink'
               }`}
             >
               <span
@@ -282,7 +291,10 @@ function StayRow({
       }}
       tabIndex={onClick ? 0 : undefined}
       className="flex items-center gap-[10px] overflow-hidden rounded-[6px] border border-line border-l-[3px] bg-white px-[10px] py-[8px] shadow-sm"
-      style={{ borderLeftColor: accent, ...(highlighted ? { boxShadow: `0 0 0 2px ${accent}` } : {}) }}
+      style={{
+        borderLeftColor: accent,
+        ...(highlighted ? { boxShadow: `0 0 0 2px ${accent}` } : {}),
+      }}
     >
       <span
         aria-hidden="true"
@@ -292,7 +304,16 @@ function StayRow({
         <BedDouble className="w-[13px]" />
       </span>
       <div className="min-w-0 flex-1">
-        <h3 className="text-[13px] font-[550] text-ink">{item.title}</h3>
+        <div className="flex items-center gap-[6px]">
+          <h3 className="text-[13px] font-[550] text-ink">{item.title}</h3>
+          <span
+            data-card-type-badge={item.type}
+            className="inline-flex shrink-0 items-center gap-[3px] rounded-[4px] bg-[#3f7d5c] px-[6px] py-[1px] text-[10px] text-white"
+          >
+            <BedDouble aria-hidden="true" className="h-[10px] w-[10px]" />
+            住宿
+          </span>
+        </div>
         {item.poi !== null && (
           <p className="mt-[2px] truncate text-[11px] text-muted">
             {item.poi.category ? `${item.poi.category} · ` : ''}
@@ -302,7 +323,9 @@ function StayRow({
         {item.note && <p className="mt-[2px] text-[12px] text-muted leading-[1.6]">{item.note}</p>}
       </div>
       {item.pending && (
-        <span className="rounded-[4px] border border-[#b75342] px-[6px] py-[1px] text-[10px] text-[#b75342]">待定</span>
+        <span className="rounded-[4px] border border-[#b75342] px-[6px] py-[1px] text-[10px] text-[#b75342]">
+          待定
+        </span>
       )}
       {cover !== null && (
         <img src={cover} alt="" className="h-[40px] w-[56px] shrink-0 rounded-[4px] object-cover" />
@@ -326,10 +349,26 @@ function LegRow({ leg }: { leg: WorkbenchLeg | null }) {
       data-list-leg={leg.id}
       data-leg-quality={pending ? 'pending' : quality}
       data-leg-warning={longDrive ? leg.id : undefined}
-      aria-label={pending ? '路线待查询' : estimated ? `预估路线：${displayLabel}` : `驾车路线：${displayLabel}`}
-      title={longDrive ? longDriveWarningText(leg) : pending ? '路线待查询' : estimated ? '直线估算，路线服务返回后会更新' : '高德驾车路线'}
+      aria-label={
+        pending
+          ? '路线待查询'
+          : estimated
+            ? `预估路线：${displayLabel}`
+            : `驾车路线：${displayLabel}`
+      }
+      title={
+        longDrive
+          ? longDriveWarningText(leg)
+          : pending
+            ? '路线待查询'
+            : estimated
+              ? '直线估算，路线服务返回后会更新'
+              : '高德驾车路线'
+      }
       className={`flex items-center gap-[6px] rounded-[999px] border px-[10px] py-[3px] text-[11px] ${
-        longDrive ? 'border-[#b75342]/50 bg-[#fff5f2] text-[#b75342]' : 'border-line bg-paper text-muted'
+        longDrive
+          ? 'border-[#b75342]/50 bg-[#fff5f2] text-[#b75342]'
+          : 'border-line bg-paper text-muted'
       }`}
     >
       <Car aria-hidden="true" className="w-[12px]" />

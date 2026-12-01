@@ -16,7 +16,20 @@
  * and the top-right 总览/按日 view dropdown.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Bookmark, ChevronLeft, ChevronRight, Crosshair, Heart, Map as MapIcon, Maximize2, PanelRightClose, Search, Star, X } from 'lucide-react'
+import {
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
+  Heart,
+  Map as MapIcon,
+  MapPin,
+  Maximize2,
+  PanelRightClose,
+  Search,
+  Star,
+  X,
+} from 'lucide-react'
 import {
   dayAccentColor,
   dayDateLabel,
@@ -25,13 +38,18 @@ import {
   type WorkbenchLeg,
 } from '../../domain/workbench'
 import {
+  clampDrawerHeight,
   dayFitCoordinates,
   dayMileageKm,
   dayRouteQuality,
   dayRouteSegments,
+  DRAWER_DEFAULT_HEIGHT,
+  DRAWER_MAX_HEIGHT,
+  DRAWER_MIN_HEIGHT,
   formatMileageLabel,
   hiddenByCollision,
   poiMarkersForDays,
+  resolveActiveDayId,
   tripFitCoordinates,
 } from '../../domain/workbenchMap'
 import { searchUrl } from '../../services/navigationUrl'
@@ -41,16 +59,19 @@ import {
   addToStash,
   fetchRecommendations,
   filterRecommendations,
+  isRecommendationSearchDegraded,
   recommendationFilterCounts,
   recommendationTypeLabel,
   removeFavorite,
   removeFromStash,
   searchRecommendations,
+  selectMapOverlayMarkers,
   type FavoriteItem,
   type RecommendationPoi,
   type RecommendationType,
   type StashItem,
 } from '../../domain/recommendations'
+import { discoverAmapConfig } from '../../services/amapConfig'
 import { renderRecommendationPois } from '../../services/recommendationMap'
 import {
   fitWorkbenchCoordinates,
@@ -85,13 +106,21 @@ export interface MapPanelProps {
    */
   focus?: { name: string; lat: number; lng: number; amapId?: string } | null
   /** Schedule a recommendation through the existing item-admin write path. */
-  onSchedulePoi?: (poi: RecommendationPoi, stashId?: string, dayId?: string, index?: number) => Promise<boolean>
+  onSchedulePoi?: (
+    poi: RecommendationPoi,
+    stashId?: string,
+    dayId?: string,
+    index?: number,
+  ) => Promise<boolean>
   onScheduleStash?: (item: StashItem, dayId?: string, index?: number) => Promise<boolean>
   /** A card edit or remote update is recomputing the route projection. */
   syncing?: boolean
 }
 
-function findSelectedItem(days: WorkbenchDay[], itemId: string | null): { item: WorkbenchItem; day: WorkbenchDay } | null {
+function findSelectedItem(
+  days: WorkbenchDay[],
+  itemId: string | null,
+): { item: WorkbenchItem; day: WorkbenchDay } | null {
   if (!itemId) return null
   for (const day of days) {
     const item = day.items.find((candidate) => candidate.id === itemId)
@@ -100,7 +129,18 @@ function findSelectedItem(days: WorkbenchDay[], itemId: string | null): { item: 
   return null
 }
 
-export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectItem, onCollapse, focus, onSchedulePoi, onScheduleStash, syncing = false }: MapPanelProps) {
+export default function MapPanel({
+  tripId,
+  days,
+  legs,
+  selectedItemId,
+  onSelectItem,
+  onCollapse,
+  focus,
+  onSchedulePoi,
+  onScheduleStash,
+  syncing = false,
+}: MapPanelProps) {
   const { containerRef, handleRef, tileError } = useRouteMap({
     onDaySelect: () => {},
     onMapReady: () => {
@@ -129,8 +169,13 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
   const [stash, setStash] = useState<StashItem[]>([])
   const [recommendations, setRecommendations] = useState<RecommendationPoi[]>([])
   const [recommendationsEnabled, setRecommendationsEnabled] = useState(false)
+  const [stashMapEnabled, setStashMapEnabled] = useState(false)
+  const [drawerHeight, setDrawerHeight] = useState(DRAWER_DEFAULT_HEIGHT)
   const [recommendationPanel, setRecommendationPanel] = useState<'stash' | 'favorites' | null>(null)
-  const [recommendationSelection, setRecommendationSelection] = useState<{ poiId: string | null; stashId?: string }>({ poiId: null })
+  const [recommendationSelection, setRecommendationSelection] = useState<{
+    poiId: string | null
+    stashId?: string
+  }>({ poiId: null })
   const selectedRecommendationId = recommendationSelection.poiId
   const setSelectedRecommendationId = (poiId: string | null, stashId?: string): void => {
     setRecommendationSelection({ poiId, ...(stashId ? { stashId } : {}) })
@@ -139,6 +184,10 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
   const [typeFilter, setTypeFilter] = useState<RecommendationType | 'all'>('all')
   const [recommendationQuery, setRecommendationQuery] = useState('沿途推荐')
   const [recommendationError, setRecommendationError] = useState('')
+  const [liveSearchDone, setLiveSearchDone] = useState(false)
+  const [amapConfigured, setAmapConfigured] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? Boolean(window.AMap || window.TIBET_AMAP_CONFIG) : false,
+  )
   const [selectedDayId, setSelectedDayId] = useState(days[0]?.id ?? '')
   // Existing standalone/browser fixtures do not mount the recommendations API;
   // keep the detail-card toggle usable while the server-backed state remains
@@ -156,7 +205,9 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
   const hasDetail = selected !== null && poi !== null
 
   useEffect(() => {
-    setSelectedDayId((current) => (days.some((day) => day.id === current) ? current : days[0]?.id ?? ''))
+    setSelectedDayId((current) =>
+      days.some((day) => day.id === current) ? current : (days[0]?.id ?? ''),
+    )
   }, [days])
 
   const refreshRecommendations = (): void => {
@@ -203,12 +254,30 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
   }, [tripId])
 
   useEffect(() => {
-    if (!recommendationsEnabled) return
+    if (amapConfigured) return
+    let active = true
+    void discoverAmapConfig().then((config) => {
+      if (active && config) setAmapConfigured(true)
+    })
+    return () => {
+      active = false
+    }
+  }, [amapConfigured])
+
+  useEffect(() => {
+    if (!recommendationsEnabled) {
+      setLiveSearchDone(false)
+      return
+    }
     const requestId = searchRequestRef.current + 1
     searchRequestRef.current = requestId
+    setLiveSearchDone(false)
     // Search is the same backend POI channel used by AI recommendation chips.
     // Saved rows remain visible when the provider is unavailable.
-    void searchRecommendations(tripId, recommendationQuery, { region: regionFilter, type: typeFilter }).then((result) => {
+    void searchRecommendations(tripId, recommendationQuery, {
+      region: regionFilter,
+      type: typeFilter,
+    }).then((result) => {
       if (requestId !== searchRequestRef.current) return
       if (result.ok) {
         setRecommendations(result.data)
@@ -217,36 +286,68 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
         setRecommendations([])
         setRecommendationError(result.error)
       }
+      setLiveSearchDone(true)
     })
   }, [recommendationsEnabled, recommendationQuery, regionFilter, typeFilter, tripId])
 
   const recommendationPool = useMemo(() => {
     const byKey = new Map<string, RecommendationPoi>()
-    for (const poi of [...recommendations, ...stash.map((item) => item.poi), ...favorites.map((item) => item.poi)]) {
+    for (const poi of [...recommendations, ...favorites.map((item) => item.poi)]) {
       if (!poi) continue
       byKey.set(poi.amapId || poi.id || `${poi.name}|${poi.lat}|${poi.lng}`, poi)
     }
     return [...byKey.values()]
-  }, [recommendations, stash, favorites])
+  }, [recommendations, favorites])
   const filteredRecommendations = useMemo(
     () => filterRecommendations(recommendationPool, { region: regionFilter, type: typeFilter }),
     [recommendationPool, regionFilter, typeFilter],
   )
+  const mapOverlayMarkers = useMemo(
+    () =>
+      selectMapOverlayMarkers({
+        recommendations: filteredRecommendations,
+        stash,
+        favorites,
+        recommendationsEnabled,
+        stashMapEnabled,
+        localFavoriteKeys,
+      }),
+    [
+      filteredRecommendations,
+      stash,
+      favorites,
+      recommendationsEnabled,
+      stashMapEnabled,
+      localFavoriteKeys,
+    ],
+  )
   const filterCounts = useMemo(
-    () => recommendationFilterCounts(filterRecommendations(recommendationPool, { region: regionFilter, type: 'all' })),
+    () =>
+      recommendationFilterCounts(
+        filterRecommendations(recommendationPool, { region: regionFilter, type: 'all' }),
+      ),
     [recommendationPool, regionFilter],
   )
   const regions = useMemo(
-    () => [...new Set(recommendationPool.map((poi) => poi.region).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    () =>
+      [...new Set(recommendationPool.map((poi) => poi.region).filter(Boolean))].sort((a, b) =>
+        a.localeCompare(b),
+      ),
     [recommendationPool],
   )
   const selectedStash = recommendationSelection.stashId
-    ? stash.find((item) => item.id === recommendationSelection.stashId) : undefined
+    ? stash.find((item) => item.id === recommendationSelection.stashId)
+    : undefined
   const selectedRecommendation = recommendationSelection.stashId
-    ? selectedStash?.poi ?? null
-    : selectedRecommendationId ? recommendationPool.find((candidate) => candidate.id === selectedRecommendationId) ?? null : null
-  const selectedRecommendationStash = recommendationSelection.stashId ? selectedStash : (selectedRecommendation
-    ? stash.find((item) => samePoi(item.poi, selectedRecommendation)) : undefined)
+    ? (selectedStash?.poi ?? null)
+    : selectedRecommendationId
+      ? (recommendationPool.find((candidate) => candidate.id === selectedRecommendationId) ?? null)
+      : null
+  const selectedRecommendationStash = recommendationSelection.stashId
+    ? selectedStash
+    : selectedRecommendation
+      ? stash.find((item) => samePoi(item.poi, selectedRecommendation))
+      : undefined
   const selectedFavorite = selectedRecommendation
     ? favorites.find((item) => samePoi(item.poi, selectedRecommendation))
     : undefined
@@ -266,17 +367,19 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
     [days, legs],
   )
   const markers = useMemo(() => poiMarkersForDays(days), [days])
-  const hiddenMarkers = useMemo(
-    () => hiddenByCollision(markers, zoom),
-    [markers, zoom],
+  const hiddenMarkers = useMemo(() => hiddenByCollision(markers, zoom), [markers, zoom])
+
+  const activeDayId = useMemo(
+    () => resolveActiveDayId(days, viewDayId, selectedItemId),
+    [days, viewDayId, selectedItemId],
   )
 
   // Per-day routes + chevrons (redrawn when the canvas data or map changes).
   useEffect(() => {
     const handle = handleRef.current
     if (!handle) return
-    renderWorkbenchRoutes(handle, routes)
-  }, [handleRef, routes, mapReadyTick])
+    renderWorkbenchRoutes(handle, routes, activeDayId)
+  }, [handleRef, routes, activeDayId, mapReadyTick])
 
   // POI sequence markers with collision hiding, recomputed on zoom.
   useEffect(() => {
@@ -286,20 +389,19 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
       handle,
       markers.map((marker) => ({ ...marker, hidden: hiddenMarkers.has(marker.itemId) })),
       (itemId) => onSelectItemRef.current(itemId),
+      activeDayId,
     )
-  }, [handleRef, markers, hiddenMarkers, mapReadyTick])
+  }, [handleRef, markers, hiddenMarkers, activeDayId, mapReadyTick])
 
-  // Recommendation markers share the same Leaflet map/lifecycle as itinerary
-  // markers. They are cleared whenever the toggle or filters change.
+  // Recommendation & Stash markers share the same Leaflet map/lifecycle as
+  // itinerary markers, controlled independently by their respective toggles.
   useEffect(() => {
     const handle = handleRef.current
     if (!handle) return
-    renderRecommendationPois(
-      handle,
-      recommendationsEnabled ? filteredRecommendations : [],
-      (id) => setSelectedRecommendationId(id),
+    renderRecommendationPois(handle, mapOverlayMarkers, (id, stashId) =>
+      setSelectedRecommendationId(id, stashId),
     )
-  }, [handleRef, recommendationsEnabled, filteredRecommendations, mapReadyTick])
+  }, [handleRef, mapOverlayMarkers, mapReadyTick])
 
   // Canvas card click → focus the POI. Marker clicks flow through the same
   // state, so the map follows the canvas in both directions.
@@ -331,7 +433,7 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
     if (!handle || !focus) return
     focusWorkbenchPoi(handle, [focus.lat, focus.lng])
     handle.map.getContainer().setAttribute('data-last-focus', `${focus.lat},${focus.lng}`)
-  }, [focus])
+  }, [handleRef, focus])
 
   const fitOverview = (): void => {
     setViewDayId(null)
@@ -346,12 +448,19 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
     const day = days.find((candidate) => candidate.id === dayId)
     const handle = handleRef.current
     const dayIndex = days.findIndex((candidate) => candidate.id === dayId)
-    if (day && handle) fitWorkbenchCoordinates(handle, dayFitCoordinates(day, legs, days[dayIndex - 1]))
+    if (day && handle)
+      fitWorkbenchCoordinates(handle, dayFitCoordinates(day, legs, days[dayIndex - 1]))
   }
 
   const images = selected?.item.images ?? []
   const selectedPoi = selected?.item.poi ?? null
-  const favoriteActive = Boolean(selectedPoi && (favorites.some((entry) => samePoi(entry.poi, recommendationFromItem(selectedPoi, selected?.item.title ?? ''))) || localFavoriteKeys.has(poiKey(selectedPoi))))
+  const favoriteActive = Boolean(
+    selectedPoi &&
+    (favorites.some((entry) =>
+      samePoi(entry.poi, recommendationFromItem(selectedPoi, selected?.item.title ?? '')),
+    ) ||
+      localFavoriteKeys.has(poiKey(selectedPoi))),
+  )
 
   const toggleRecommendationPanel = (panel: 'stash' | 'favorites'): void => {
     setRecommendationPanel((current) => (current === panel ? null : panel))
@@ -417,7 +526,10 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
     }
   }
 
-  const scheduleRecommendation = async (target: RecommendationPoi, stashId?: string): Promise<void> => {
+  const scheduleRecommendation = async (
+    target: RecommendationPoi,
+    stashId?: string,
+  ): Promise<void> => {
     const pending = stash.find((item) => item.id === stashId)
     if (pending && onScheduleStash) return scheduleStash(pending)
     if (!selectedDayId || !onSchedulePoi) return
@@ -446,9 +558,17 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
       </div>
 
       <div className="relative min-h-0 flex-1" data-map-mode={hasDetail ? 'focus' : 'overview'}>
-        <div id="workbench-map" ref={containerRef} className="h-full w-full" aria-label="行程路线地图" />
+        <div
+          id="workbench-map"
+          ref={containerRef}
+          className="h-full w-full"
+          aria-label="行程路线地图"
+        />
         {tileError && (
-          <div id="workbench-map-error" className="absolute inset-x-[10px] top-[8px] rounded-[5px] bg-white/95 px-[10px] py-[6px] text-[11px] text-muted shadow-sm">
+          <div
+            id="workbench-map-error"
+            className="absolute inset-x-[10px] top-[8px] rounded-[5px] bg-white/95 px-[10px] py-[6px] text-[11px] text-muted shadow-sm"
+          >
             底图暂不可用，地点与路线示意仍可查看。
           </div>
         )}
@@ -458,7 +578,10 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
             className="pointer-events-none absolute left-[8px] top-[8px] z-[510] inline-flex items-center gap-[5px] rounded-[5px] border border-line bg-white/95 px-[8px] py-[4px] text-[11px] text-muted shadow-sm"
             aria-live="polite"
           >
-            <span aria-hidden="true" className="workbench-spinner h-[11px] w-[11px] rounded-full border-2 border-line border-t-green" />
+            <span
+              aria-hidden="true"
+              className="workbench-spinner h-[11px] w-[11px] rounded-full border-2 border-line border-t-green"
+            />
             路线重算中…
           </div>
         )}
@@ -507,7 +630,11 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
                       onClick={() => focusViewDay(day.id)}
                       className="flex w-full items-center gap-[6px] px-[12px] py-[6px] text-left hover:bg-paper"
                     >
-                      <span aria-hidden="true" className="inline-block h-[8px] w-[8px] rounded-full" style={{ backgroundColor: accent }} />
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-[8px] w-[8px] rounded-full"
+                        style={{ backgroundColor: accent }}
+                      />
                       {viewDropdownLabel(days, day.id)}
                     </button>
                   </li>
@@ -566,7 +693,11 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
 
         {/* POI 详情卡（点击标记或画布卡片触发） */}
         {hasDetail && selected && poi && (
-          <aside id="workbench-poi-detail" data-poi-detail={selected.item.id} className="absolute inset-x-[8px] bottom-[62px] z-[600] rounded-[8px] border border-line bg-white p-[12px] shadow-lg">
+          <aside
+            id="workbench-poi-detail"
+            data-poi-detail={selected.item.id}
+            className="absolute inset-x-[8px] bottom-[62px] z-[600] rounded-[8px] border border-line bg-white p-[12px] shadow-lg"
+          >
             <div className="flex items-start gap-[8px]">
               <div className="min-w-0 flex-1">
                 <h3 data-poi-detail-name className="truncate text-[14px] font-[600] text-ink">
@@ -580,11 +711,19 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
                     </span>
                   )}
                   {poi.category && (
-                    <span data-poi-detail-category className="rounded-[4px] bg-paper px-[6px] py-[1px] text-[10px] text-muted">
+                    <span
+                      data-poi-detail-category
+                      className="rounded-[4px] bg-paper px-[6px] py-[1px] text-[10px] text-muted"
+                    >
                       {poi.category}
                     </span>
                   )}
-                  <span className="rounded-[4px] px-[6px] py-[1px] text-[10px] text-white" style={{ backgroundColor: dayAccentColor(selected.day.color, selected.day.index) }}>
+                  <span
+                    className="rounded-[4px] px-[6px] py-[1px] text-[10px] text-white"
+                    style={{
+                      backgroundColor: dayAccentColor(selected.day.color, selected.day.index),
+                    }}
+                  >
                     D{selected.day.index + 1}
                   </span>
                 </div>
@@ -614,7 +753,9 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
                     type="button"
                     data-action="carousel-prev"
                     aria-label="上一张"
-                    onClick={() => setCarouselIndex((index) => (index - 1 + images.length) % images.length)}
+                    onClick={() =>
+                      setCarouselIndex((index) => (index - 1 + images.length) % images.length)
+                    }
                     className="grid h-[22px] w-[22px] place-items-center rounded-[4px] border border-line hover:border-green transition-colors"
                   >
                     <ChevronLeft aria-hidden="true" className="w-[12px]" />
@@ -651,10 +792,13 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
                 data-action="poi-favorite"
                 aria-pressed={favoriteActive}
                 onClick={() => {
-                  if (poi) void toggleFavoritePoi(recommendationFromItem(poi, selected?.item.title ?? ''))
+                  if (poi)
+                    void toggleFavoritePoi(recommendationFromItem(poi, selected?.item.title ?? ''))
                 }}
                 className={`flex items-center gap-[4px] rounded-[5px] border px-[10px] py-[4px] text-[12px] transition-colors ${
-                  favoriteActive ? 'border-[#b75342] text-[#b75342]' : 'border-line text-muted hover:border-green hover:text-green'
+                  favoriteActive
+                    ? 'border-[#b75342] text-[#b75342]'
+                    : 'border-line text-muted hover:border-green hover:text-green'
                 }`}
               >
                 <Heart aria-hidden="true" className="w-[13px]" />
@@ -675,143 +819,244 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
 
         <section
           id="workbench-map-recommendations"
-          data-recommendations-open={recommendationsEnabled || recommendationPanel !== null || undefined}
+          data-recommendations-open={
+            recommendationsEnabled || recommendationPanel !== null || undefined
+          }
           className="pointer-events-none absolute inset-x-[8px] bottom-[8px] z-[550]"
         >
           {(recommendationsEnabled || recommendationPanel !== null) && (
-            <div className="pointer-events-auto mb-[6px] max-h-[260px] overflow-y-auto rounded-[7px] border border-line bg-white/95 p-[8px] shadow-lg backdrop-blur-sm">
-              {recommendationError && (
-                <p data-recommendation-error className="mb-[6px] text-[11px] text-[#b75342]">
-                  {recommendationError}
-                </p>
-              )}
-              {recommendationPanel === 'stash' && (
-                <div data-recommendation-panel="stash">
-                  <div className="mb-[6px] flex items-center gap-[6px] text-[12px] font-[600]">
-                    <Bookmark aria-hidden="true" className="h-[13px] text-green" />
-                    待计划 <span className="text-[11px] font-normal text-muted">{stash.length}</span>
-                  </div>
-                  {stash.length === 0 ? (
-                    <p className="text-[11px] text-muted">收藏或推荐一个点位，它会出现在这里。</p>
-                  ) : (
-                    <div className="space-y-[5px]">
-                      {stash.map((item) => (
-                        <StashRow
-                          key={item.id}
-                          item={item}
-                          onSelect={() => setSelectedRecommendationId(item.poi?.id ?? null, item.id)}
-                          onRemove={() => {
-                            void removeFromStash(tripId, item.id).then((result) => {
-                              if (result.ok) setStash((current) => current.filter((entry) => entry.id !== item.id))
-                              else setRecommendationError(result.error)
-                            })
-                          }}
-                          onSchedule={() => void scheduleStash(item)}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-              {recommendationPanel === 'favorites' && (
-                <div data-recommendation-panel="favorites">
-                  <div className="mb-[6px] flex items-center gap-[6px] text-[12px] font-[600]">
-                    <Heart aria-hidden="true" className="h-[13px] text-[#b75342]" />
-                    收藏 <span className="text-[11px] font-normal text-muted">{favorites.length}</span>
-                  </div>
-                  {favorites.length === 0 ? (
-                    <p className="text-[11px] text-muted">还没有收藏点位。</p>
-                  ) : (
-                    <div className="space-y-[5px]">
-                      {favorites.map((item) => (
-                        <FavoriteRow
-                          key={item.id}
-                          item={item}
-                          onSelect={() => setSelectedRecommendationId(item.poi.id)}
-                          onRemove={() => void toggleFavoritePoi(item.poi)}
-                          onSchedule={() => void scheduleRecommendation(item.poi, stash.find((entry) => samePoi(entry.poi, item.poi))?.id)}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-              {recommendationPanel === null && (
-                <div data-recommendation-panel="recommendations">
-                  <div className="flex items-center gap-[6px]">
-                    <Search aria-hidden="true" className="h-[13px] text-green" />
-                    <input
-                      data-action="recommendation-search"
-                      value={recommendationQuery}
-                      onChange={(event) => setRecommendationQuery(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
-                          event.preventDefault()
-                          setRecommendationsEnabled(true)
-                        }
-                      }}
-                      aria-label="搜索推荐点位"
-                      placeholder="搜索沿途推荐"
-                      className="min-w-0 flex-1 border-b border-line bg-transparent px-[2px] py-[2px] text-[11px] outline-none focus:border-green"
-                    />
-                  </div>
-                  <div className="mt-[7px] flex items-center gap-[5px]">
-                    <select
-                      data-action="recommendation-region-filter"
-                      aria-label="推荐地区"
-                      value={regionFilter}
-                      onChange={(event) => setRegionFilter(event.target.value)}
-                      className="min-w-0 flex-1 rounded-[4px] border border-line bg-white px-[4px] py-[3px] text-[10px] text-muted outline-none"
-                    >
-                      <option value="all">全部地区</option>
-                      {regions.map((region) => <option key={region} value={region}>{region}</option>)}
-                    </select>
-                    <span className="flex min-w-0 flex-1 gap-[3px] overflow-x-auto">
-                      {(['attraction', 'food', 'stay', 'other'] as RecommendationType[]).map((type) => (
-                        <button
-                          key={type}
-                          type="button"
-                          data-recommendation-type={type}
-                          aria-pressed={typeFilter === type}
-                          onClick={() => setTypeFilter((current) => current === type ? 'all' : type)}
-                          className={`whitespace-nowrap rounded-[4px] border px-[5px] py-[3px] text-[10px] transition-colors ${typeFilter === type ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}
+            <div
+              data-recommendation-drawer
+              style={{ height: drawerHeight }}
+              className="pointer-events-auto mb-[6px] flex flex-col overflow-hidden rounded-[7px] border border-line bg-white/95 shadow-lg backdrop-blur-sm"
+            >
+              <DrawerResizeHandle
+                height={drawerHeight}
+                onResize={(nextHeight) => setDrawerHeight(clampDrawerHeight(nextHeight))}
+              />
+              <div className="min-h-0 flex-1 overflow-y-auto p-[8px] pt-[4px]">
+                {recommendationError && (
+                  <p data-recommendation-error className="mb-[6px] text-[11px] text-[#b75342]">
+                    {recommendationError}
+                  </p>
+                )}
+                {recommendationPanel === 'stash' && (
+                  <div data-recommendation-panel="stash">
+                    <div className="mb-[6px] flex flex-wrap items-center gap-[6px] text-[12px] font-[600]">
+                      <Bookmark aria-hidden="true" className="h-[13px] text-green" />
+                      待计划{' '}
+                      <span className="text-[11px] font-normal text-muted">{stash.length}</span>
+                      {days.length > 0 && (
+                        <select
+                          data-action="stash-day-select"
+                          aria-label="待计划加入哪一天"
+                          value={selectedDayId}
+                          onChange={(event) => setSelectedDayId(event.target.value)}
+                          className="ml-auto min-w-0 max-w-[140px] rounded-[4px] border border-line bg-white px-[5px] py-[2px] text-[10px] font-normal text-muted outline-none focus:border-green"
                         >
-                          {recommendationTypeLabel(type)}·{filterCounts[type]}
-                        </button>
-                      ))}
-                    </span>
+                          {days.map((day) => (
+                            <option key={day.id} value={day.id}>
+                              D{day.index + 1} {day.theme || day.date}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                    {stash.length === 0 ? (
+                      <p className="text-[11px] text-muted">收藏或推荐一个点位，它会出现在这里。</p>
+                    ) : (
+                      <div className="space-y-[5px]">
+                        {stash.map((item) => (
+                          <StashRow
+                            key={item.id}
+                            item={item}
+                            onSelect={() =>
+                              setSelectedRecommendationId(item.poi?.id ?? null, item.id)
+                            }
+                            onRemove={() => {
+                              void removeFromStash(tripId, item.id).then((result) => {
+                                if (result.ok)
+                                  setStash((current) =>
+                                    current.filter((entry) => entry.id !== item.id),
+                                  )
+                                else setRecommendationError(result.error)
+                              })
+                            }}
+                            onSchedule={() => void scheduleStash(item)}
+                            scheduleDisabled={!selectedDayId || !onScheduleStash}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="mt-[7px] space-y-[5px]">
-                    {filteredRecommendations.length === 0 ? (
-                      <p className="text-[11px] text-muted">暂无符合条件的推荐点位。</p>
-                    ) : filteredRecommendations.map((target) => (
-                      <RecommendationRow
-                        key={target.id}
-                        poi={target}
-                        saved={favorites.some((entry) => samePoi(entry.poi, target)) || localFavoriteKeys.has(poiKey(target))}
-                        stashed={stash.some((entry) => samePoi(entry.poi, target))}
-                        onSelect={() => setSelectedRecommendationId(target.id)}
-                        onFavorite={() => void toggleFavoritePoi(target)}
-                        onStash={() => void stashRecommendation(target)}
-                        onSchedule={() => void scheduleRecommendation(target, stash.find((entry) => samePoi(entry.poi, target))?.id)}
+                )}
+                {recommendationPanel === 'favorites' && (
+                  <div data-recommendation-panel="favorites">
+                    <div className="mb-[6px] flex items-center gap-[6px] text-[12px] font-[600]">
+                      <Heart aria-hidden="true" className="h-[13px] text-[#b75342]" />
+                      收藏{' '}
+                      <span className="text-[11px] font-normal text-muted">{favorites.length}</span>
+                    </div>
+                    {favorites.length === 0 ? (
+                      <p className="text-[11px] text-muted">还没有收藏点位。</p>
+                    ) : (
+                      <div className="space-y-[5px]">
+                        {favorites.map((item) => (
+                          <FavoriteRow
+                            key={item.id}
+                            item={item}
+                            onSelect={() => setSelectedRecommendationId(item.poi.id)}
+                            onRemove={() => void toggleFavoritePoi(item.poi)}
+                            onSchedule={() =>
+                              void scheduleRecommendation(
+                                item.poi,
+                                stash.find((entry) => samePoi(entry.poi, item.poi))?.id,
+                              )
+                            }
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {recommendationPanel === null && (
+                  <div data-recommendation-panel="recommendations">
+                    <div className="flex items-center gap-[6px]">
+                      <Search aria-hidden="true" className="h-[13px] text-green" />
+                      <input
+                        data-action="recommendation-search"
+                        value={recommendationQuery}
+                        onChange={(event) => setRecommendationQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            setRecommendationsEnabled(true)
+                          }
+                        }}
+                        aria-label="搜索推荐点位"
+                        placeholder="搜索沿途推荐"
+                        className="min-w-0 flex-1 border-b border-line bg-transparent px-[2px] py-[2px] text-[11px] outline-none focus:border-green"
                       />
-                    ))}
+                    </div>
+                    <div className="mt-[7px] flex items-center gap-[5px]">
+                      <select
+                        data-action="recommendation-region-filter"
+                        aria-label="推荐地区"
+                        value={regionFilter}
+                        onChange={(event) => setRegionFilter(event.target.value)}
+                        className="min-w-0 flex-1 rounded-[4px] border border-line bg-white px-[4px] py-[3px] text-[10px] text-muted outline-none"
+                      >
+                        <option value="all">全部地区</option>
+                        {regions.map((region) => (
+                          <option key={region} value={region}>
+                            {region}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="flex min-w-0 flex-1 gap-[3px] overflow-x-auto">
+                        {(['attraction', 'food', 'stay', 'other'] as RecommendationType[]).map(
+                          (type) => (
+                            <button
+                              key={type}
+                              type="button"
+                              data-recommendation-type={type}
+                              aria-pressed={typeFilter === type}
+                              onClick={() =>
+                                setTypeFilter((current) => (current === type ? 'all' : type))
+                              }
+                              className={`whitespace-nowrap rounded-[4px] border px-[5px] py-[3px] text-[10px] transition-colors ${typeFilter === type ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}
+                            >
+                              {recommendationTypeLabel(type)}·{filterCounts[type]}
+                            </button>
+                          ),
+                        )}
+                      </span>
+                    </div>
+                    <div className="mt-[7px] space-y-[5px]">
+                      {isRecommendationSearchDegraded({
+                        recommendationsEnabled,
+                        liveSearchDone,
+                        recommendationError,
+                        recommendationsCount: recommendations.length,
+                        amapConfigured,
+                      }) && (
+                        <p
+                          data-recommendation-degraded
+                          className="rounded-[5px] border border-[#d97706]/30 bg-[#fffbeb] px-[7px] py-[5px] text-[11px] leading-[1.5] text-[#92400e]"
+                        >
+                          未配置高德地图 Key，暂无法在线搜索周边推荐，可使用「待计划」或自由添加。
+                        </p>
+                      )}
+                      {filteredRecommendations.length === 0
+                        ? (!isRecommendationSearchDegraded({
+                            recommendationsEnabled,
+                            liveSearchDone,
+                            recommendationError,
+                            recommendationsCount: recommendations.length,
+                            amapConfigured,
+                          }) ||
+                            typeFilter !== 'all' ||
+                            regionFilter !== 'all') && (
+                            <p className="text-[11px] text-muted">暂无符合条件的推荐点位。</p>
+                          )
+                        : filteredRecommendations.map((target) => (
+                            <RecommendationRow
+                              key={target.id}
+                              poi={target}
+                              saved={
+                                favorites.some((entry) => samePoi(entry.poi, target)) ||
+                                localFavoriteKeys.has(poiKey(target))
+                              }
+                              stashed={stash.some((entry) => samePoi(entry.poi, target))}
+                              onSelect={() => setSelectedRecommendationId(target.id)}
+                              onFavorite={() => void toggleFavoritePoi(target)}
+                              onStash={() => void stashRecommendation(target)}
+                              onSchedule={() =>
+                                void scheduleRecommendation(
+                                  target,
+                                  stash.find((entry) => samePoi(entry.poi, target))?.id,
+                                )
+                              }
+                            />
+                          ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
 
           {selectedRecommendation && (
-            <div data-recommendation-detail className="pointer-events-auto mb-[6px] rounded-[7px] border border-green/30 bg-white/95 p-[8px] shadow-lg">
+            <div
+              data-recommendation-detail
+              className="pointer-events-auto mb-[6px] rounded-[7px] border border-green/30 bg-white/95 p-[8px] shadow-lg"
+            >
               <div className="flex items-start gap-[6px]">
                 <div className="min-w-0 flex-1">
-                  <p data-recommendation-detail-name className="truncate text-[12px] font-[600]">{selectedRecommendation.name}</p>
-                  <p className="mt-[2px] text-[10px] text-muted">{selectedRecommendation.region || '沿途'} · {selectedRecommendation.category || recommendationTypeLabel(selectedRecommendation.type)}</p>
+                  <p data-recommendation-detail-name className="truncate text-[12px] font-[600]">
+                    {selectedRecommendation.name}
+                  </p>
+                  <p className="mt-[2px] text-[10px] text-muted">
+                    {selectedRecommendation.region || '沿途'} ·{' '}
+                    {selectedRecommendation.category ||
+                      recommendationTypeLabel(selectedRecommendation.type)}
+                  </p>
                 </div>
-                <button type="button" data-action="recommendation-detail-close" aria-label="关闭推荐详情" onClick={() => setSelectedRecommendationId(null)} className="grid h-[20px] w-[20px] place-items-center rounded-[4px] text-muted hover:text-ink"><X className="h-[12px]" /></button>
+                <button
+                  type="button"
+                  data-action="recommendation-detail-close"
+                  aria-label="关闭推荐详情"
+                  onClick={() => setSelectedRecommendationId(null)}
+                  className="grid h-[20px] w-[20px] place-items-center rounded-[4px] text-muted hover:text-ink"
+                >
+                  <X className="h-[12px]" />
+                </button>
               </div>
-              {selectedRecommendation.introSummary && <p className="mt-[5px] text-[11px] leading-[1.5] text-muted">{selectedRecommendation.introSummary}</p>}
+              {selectedRecommendation.introSummary && (
+                <p className="mt-[5px] text-[11px] leading-[1.5] text-muted">
+                  {selectedRecommendation.introSummary}
+                </p>
+              )}
               <div className="mt-[7px] flex items-center gap-[5px]">
                 <select
                   data-action="recommendation-day-select"
@@ -820,21 +1065,170 @@ export default function MapPanel({ tripId, days, legs, selectedItemId, onSelectI
                   onChange={(event) => setSelectedDayId(event.target.value)}
                   className="min-w-0 flex-1 rounded-[4px] border border-line bg-white px-[5px] py-[3px] text-[10px] text-muted"
                 >
-                  {days.map((day) => <option key={day.id} value={day.id}>D{day.index + 1} {day.theme || day.date}</option>)}
+                  {days.map((day) => (
+                    <option key={day.id} value={day.id}>
+                      D{day.index + 1} {day.theme || day.date}
+                    </option>
+                  ))}
                 </select>
-                <button type="button" data-action="recommendation-add" onClick={() => void scheduleRecommendation(selectedRecommendation, selectedRecommendationStash?.id)} className="rounded-[4px] bg-green px-[7px] py-[4px] text-[10px] text-white disabled:opacity-40" disabled={!selectedDayId || !onSchedulePoi}>加入行程</button>
-                <button type="button" data-action="recommendation-favorite" aria-pressed={Boolean(selectedFavorite) || localFavoriteKeys.has(poiKey(selectedRecommendation))} onClick={() => void toggleFavoritePoi(selectedRecommendation)} className={`grid h-[24px] w-[24px] place-items-center rounded-[4px] border ${selectedFavorite || localFavoriteKeys.has(poiKey(selectedRecommendation)) ? 'border-[#b75342] text-[#b75342]' : 'border-line text-muted'}`} title={selectedFavorite || localFavoriteKeys.has(poiKey(selectedRecommendation)) ? '取消收藏' : '收藏'} aria-label={selectedFavorite || localFavoriteKeys.has(poiKey(selectedRecommendation)) ? '取消收藏' : '收藏'}><Heart className="h-[12px]" /></button>
+                <button
+                  type="button"
+                  data-action="recommendation-add"
+                  onClick={() =>
+                    void scheduleRecommendation(
+                      selectedRecommendation,
+                      selectedRecommendationStash?.id,
+                    )
+                  }
+                  className="rounded-[4px] bg-green px-[7px] py-[4px] text-[10px] text-white disabled:opacity-40"
+                  disabled={
+                    !selectedDayId ||
+                    (!onSchedulePoi && !(selectedRecommendationStash && onScheduleStash))
+                  }
+                >
+                  加入行程
+                </button>
+                <button
+                  type="button"
+                  data-action="recommendation-favorite"
+                  aria-pressed={
+                    Boolean(selectedFavorite) ||
+                    localFavoriteKeys.has(poiKey(selectedRecommendation))
+                  }
+                  onClick={() => void toggleFavoritePoi(selectedRecommendation)}
+                  className={`grid h-[24px] w-[24px] place-items-center rounded-[4px] border ${selectedFavorite || localFavoriteKeys.has(poiKey(selectedRecommendation)) ? 'border-[#b75342] text-[#b75342]' : 'border-line text-muted'}`}
+                  title={
+                    selectedFavorite || localFavoriteKeys.has(poiKey(selectedRecommendation))
+                      ? '取消收藏'
+                      : '收藏'
+                  }
+                  aria-label={
+                    selectedFavorite || localFavoriteKeys.has(poiKey(selectedRecommendation))
+                      ? '取消收藏'
+                      : '收藏'
+                  }
+                >
+                  <Heart className="h-[12px]" />
+                </button>
               </div>
             </div>
           )}
 
-          <div data-map-tool-bar className="pointer-events-auto ml-[44px] inline-flex w-fit max-w-[calc(100%-44px)] items-center gap-[5px] rounded-[7px] border border-line bg-white/95 p-[5px] shadow-md backdrop-blur-sm">
-            <button type="button" data-action="map-recommend-toggle" aria-pressed={recommendationsEnabled} onClick={() => { setRecommendationsEnabled((current) => !current); setRecommendationPanel(null) }} className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${recommendationsEnabled ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}><Search className="h-[12px]" />推荐</button>
-            <button type="button" data-action="map-stash-toggle" aria-pressed={recommendationPanel === 'stash'} onClick={() => toggleRecommendationPanel('stash')} className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${recommendationPanel === 'stash' ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}><Bookmark className="h-[12px]" />待计划 <span className="text-[10px]">{stash.length}</span></button>
-            <button type="button" data-action="map-favorites-toggle" aria-pressed={recommendationPanel === 'favorites'} onClick={() => toggleRecommendationPanel('favorites')} className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${recommendationPanel === 'favorites' ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}><Heart className="h-[12px]" />收藏 <span className="text-[10px]">{favorites.length}</span></button>
+          <div
+            data-map-tool-bar
+            className="pointer-events-auto ml-[44px] inline-flex w-fit max-w-[calc(100%-44px)] flex-wrap items-center gap-[5px] rounded-[7px] border border-line bg-white/95 p-[5px] shadow-md backdrop-blur-sm"
+          >
+            <button
+              type="button"
+              data-action="map-recommend-toggle"
+              aria-pressed={recommendationsEnabled}
+              onClick={() => {
+                setRecommendationsEnabled((current) => !current)
+                setRecommendationPanel(null)
+              }}
+              className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${recommendationsEnabled ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}
+            >
+              <Search className="h-[12px]" />
+              推荐
+            </button>
+            <button
+              type="button"
+              data-action="map-stash-toggle"
+              aria-pressed={recommendationPanel === 'stash'}
+              onClick={() => toggleRecommendationPanel('stash')}
+              className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${recommendationPanel === 'stash' ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}
+            >
+              <Bookmark className="h-[12px]" />
+              待计划 <span className="text-[10px]">{stash.length}</span>
+            </button>
+            <button
+              type="button"
+              data-action="stash-map-toggle"
+              aria-pressed={stashMapEnabled}
+              onClick={() => setStashMapEnabled((current) => !current)}
+              title={stashMapEnabled ? '隐藏地图上的待计划点位' : '在地图上显示待计划点位'}
+              className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${stashMapEnabled ? 'border-[#d97706] bg-[#d97706] text-white' : 'border-line text-muted hover:border-[#d97706]'}`}
+            >
+              <MapPin className="h-[12px]" />
+              待计划标点
+            </button>
+            <button
+              type="button"
+              data-action="map-favorites-toggle"
+              aria-pressed={recommendationPanel === 'favorites'}
+              onClick={() => toggleRecommendationPanel('favorites')}
+              className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${recommendationPanel === 'favorites' ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}
+            >
+              <Heart className="h-[12px]" />
+              收藏 <span className="text-[10px]">{favorites.length}</span>
+            </button>
           </div>
         </section>
       </div>
+    </div>
+  )
+}
+
+export function DrawerResizeHandle({
+  height,
+  onResize,
+}: {
+  height: number
+  onResize: (height: number) => void
+}) {
+  const [dragging, setDragging] = useState(false)
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="拖拽调整抽屉高度"
+      aria-valuemin={DRAWER_MIN_HEIGHT}
+      aria-valuemax={DRAWER_MAX_HEIGHT}
+      aria-valuenow={height}
+      data-action="drawer-resize"
+      tabIndex={0}
+      onPointerDown={(event) => {
+        event.preventDefault()
+        const startY = event.clientY
+        const startHeight = height
+        setDragging(true)
+        const handleMove = (moveEvent: PointerEvent) => {
+          onResize(startHeight + (startY - moveEvent.clientY))
+        }
+        const handleStop = () => {
+          setDragging(false)
+          window.removeEventListener('pointermove', handleMove)
+          window.removeEventListener('pointerup', handleStop)
+          window.removeEventListener('pointercancel', handleStop)
+        }
+        window.addEventListener('pointermove', handleMove)
+        window.addEventListener('pointerup', handleStop)
+        window.addEventListener('pointercancel', handleStop)
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'ArrowUp') {
+          event.preventDefault()
+          onResize(height + 20)
+        } else if (event.key === 'ArrowDown') {
+          event.preventDefault()
+          onResize(height - 20)
+        } else if (event.key === 'Home') {
+          event.preventDefault()
+          onResize(DRAWER_MAX_HEIGHT)
+        } else if (event.key === 'End') {
+          event.preventDefault()
+          onResize(DRAWER_MIN_HEIGHT)
+        }
+      }}
+      className={`group flex h-[12px] shrink-0 cursor-row-resize items-center justify-center border-b border-line/60 transition-colors hover:bg-green/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-green ${
+        dragging ? 'bg-green/15' : ''
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className="h-[3px] w-[32px] rounded-full bg-line transition-colors group-hover:bg-green/60"
+      />
     </div>
   )
 }
@@ -846,20 +1240,28 @@ function viewDropdownLabel(days: WorkbenchDay[], dayId: string): string {
   return `${date} ${day.theme || ''}`.trim()
 }
 
-function samePoi(a: Pick<RecommendationPoi, 'amapId' | 'id' | 'name' | 'lat' | 'lng'> | null, b: Pick<RecommendationPoi, 'amapId' | 'id' | 'name' | 'lat' | 'lng'>): boolean {
+function samePoi(
+  a: Pick<RecommendationPoi, 'amapId' | 'id' | 'name' | 'lat' | 'lng'> | null,
+  b: Pick<RecommendationPoi, 'amapId' | 'id' | 'name' | 'lat' | 'lng'>,
+): boolean {
   if (!a) return false
   return Boolean(
     (a.amapId && b.amapId && a.amapId === b.amapId) ||
-      (a.id && b.id && a.id === b.id) ||
-      (a.name === b.name && a.lat === b.lat && a.lng === b.lng),
+    (a.id && b.id && a.id === b.id) ||
+    (a.name === b.name && a.lat === b.lat && a.lng === b.lng),
   )
 }
 
-function poiKey(poi: Pick<RecommendationPoi, 'amapId' | 'name' | 'lat' | 'lng'> & { id?: string }): string {
+function poiKey(
+  poi: Pick<RecommendationPoi, 'amapId' | 'name' | 'lat' | 'lng'> & { id?: string },
+): string {
   return poi.amapId || poi.id || `${poi.name}|${poi.lat}|${poi.lng}`
 }
 
-function recommendationFromItem(poi: NonNullable<WorkbenchItem['poi']>, title: string): RecommendationPoi {
+function recommendationFromItem(
+  poi: NonNullable<WorkbenchItem['poi']>,
+  title: string,
+): RecommendationPoi {
   return {
     id: poi.amapId || poi.name,
     amapId: poi.amapId,
@@ -867,7 +1269,11 @@ function recommendationFromItem(poi: NonNullable<WorkbenchItem['poi']>, title: s
     lat: poi.lat,
     lng: poi.lng,
     category: poi.category,
-    type: poi.category.includes('餐') ? 'food' : poi.category.includes('住') || poi.category.includes('酒店') ? 'stay' : 'attraction',
+    type: poi.category.includes('餐')
+      ? 'food'
+      : poi.category.includes('住') || poi.category.includes('酒店')
+        ? 'stay'
+        : 'attraction',
     region: '',
     rating: poi.rating,
     introSummary: poi.introSummary,
@@ -894,14 +1300,52 @@ function RecommendationRow({
   onSchedule: () => void
 }) {
   return (
-    <div data-recommendation={poi.id} className="flex items-center gap-[5px] rounded-[5px] border border-line px-[6px] py-[5px]">
-      <button type="button" data-action="recommendation-select" onClick={onSelect} className="min-w-0 flex-1 text-left">
+    <div
+      data-recommendation={poi.id}
+      className="flex items-center gap-[5px] rounded-[5px] border border-line px-[6px] py-[5px]"
+    >
+      <button
+        type="button"
+        data-action="recommendation-select"
+        onClick={onSelect}
+        className="min-w-0 flex-1 text-left"
+      >
         <span className="block truncate text-[11px] font-[550] text-ink">{poi.name}</span>
-        <span className="block truncate text-[10px] text-muted">{poi.region || poi.category || recommendationTypeLabel(poi.type)}</span>
+        <span className="block truncate text-[10px] text-muted">
+          {poi.region || poi.category || recommendationTypeLabel(poi.type)}
+        </span>
       </button>
-      <button type="button" data-action="recommendation-schedule" onClick={onSchedule} className="rounded-[4px] bg-green px-[5px] py-[3px] text-[10px] text-white">加入</button>
-      <button type="button" data-action="recommendation-favorite" aria-pressed={saved} onClick={onFavorite} className={`grid h-[22px] w-[22px] place-items-center rounded-[4px] border ${saved ? 'border-[#b75342] text-[#b75342]' : 'border-line text-muted'}`} title={saved ? '取消收藏' : '收藏'} aria-label={saved ? '取消收藏' : '收藏'}><Heart className="h-[11px]" /></button>
-      {!stashed && <button type="button" data-action="recommendation-stash" onClick={onStash} className="grid h-[22px] w-[22px] place-items-center rounded-[4px] border border-line text-muted" title="加入待计划" aria-label="加入待计划"><Bookmark className="h-[11px]" /></button>}
+      <button
+        type="button"
+        data-action="recommendation-schedule"
+        onClick={onSchedule}
+        className="rounded-[4px] bg-green px-[5px] py-[3px] text-[10px] text-white"
+      >
+        加入
+      </button>
+      <button
+        type="button"
+        data-action="recommendation-favorite"
+        aria-pressed={saved}
+        onClick={onFavorite}
+        className={`grid h-[22px] w-[22px] place-items-center rounded-[4px] border ${saved ? 'border-[#b75342] text-[#b75342]' : 'border-line text-muted'}`}
+        title={saved ? '取消收藏' : '收藏'}
+        aria-label={saved ? '取消收藏' : '收藏'}
+      >
+        <Heart className="h-[11px]" />
+      </button>
+      {!stashed && (
+        <button
+          type="button"
+          data-action="recommendation-stash"
+          onClick={onStash}
+          className="grid h-[22px] w-[22px] place-items-center rounded-[4px] border border-line text-muted"
+          title="加入待计划"
+          aria-label="加入待计划"
+        >
+          <Bookmark className="h-[11px]" />
+        </button>
+      )}
     </div>
   )
 }
@@ -911,11 +1355,13 @@ function StashRow({
   onSelect,
   onRemove,
   onSchedule,
+  scheduleDisabled = false,
 }: {
   item: StashItem
   onSelect: () => void
   onRemove: () => void
   onSchedule: () => void
+  scheduleDisabled?: boolean
 }) {
   return (
     <div
@@ -928,9 +1374,33 @@ function StashRow({
       }}
       className="flex items-center gap-[5px] rounded-[5px] border border-line px-[6px] py-[5px]"
     >
-      <button type="button" data-action="stash-select" onClick={onSelect} title={item.note} className="min-w-0 flex-1 truncate text-left text-[11px] font-[550]">{item.title ?? item.poi?.name}</button>
-      <button type="button" data-action="stash-schedule" onClick={onSchedule} className="rounded-[4px] bg-green px-[5px] py-[3px] text-[10px] text-white">加入</button>
-      <button type="button" data-action="stash-remove" aria-label="移出待计划" onClick={onRemove} className="grid h-[22px] w-[22px] place-items-center rounded-[4px] border border-line text-muted"><X className="h-[11px]" /></button>
+      <button
+        type="button"
+        data-action="stash-select"
+        onClick={onSelect}
+        title={item.note}
+        className="min-w-0 flex-1 truncate text-left text-[11px] font-[550]"
+      >
+        {item.title ?? item.poi?.name}
+      </button>
+      <button
+        type="button"
+        data-action="stash-schedule"
+        disabled={scheduleDisabled}
+        onClick={onSchedule}
+        className="rounded-[4px] bg-green px-[5px] py-[3px] text-[10px] text-white disabled:opacity-40"
+      >
+        加入
+      </button>
+      <button
+        type="button"
+        data-action="stash-remove"
+        aria-label="移出待计划"
+        onClick={onRemove}
+        className="grid h-[22px] w-[22px] place-items-center rounded-[4px] border border-line text-muted"
+      >
+        <X className="h-[11px]" />
+      </button>
     </div>
   )
 }
@@ -947,10 +1417,35 @@ function FavoriteRow({
   onSchedule: () => void
 }) {
   return (
-    <div data-favorite-item={item.id} className="flex items-center gap-[5px] rounded-[5px] border border-line px-[6px] py-[5px]">
-      <button type="button" data-action="favorite-select" onClick={onSelect} className="min-w-0 flex-1 truncate text-left text-[11px] font-[550]">{item.poi.name}</button>
-      <button type="button" data-action="favorite-schedule" onClick={onSchedule} className="rounded-[4px] bg-green px-[5px] py-[3px] text-[10px] text-white">加入</button>
-      <button type="button" data-action="favorite-remove" aria-label="取消收藏" onClick={onRemove} className="grid h-[22px] w-[22px] place-items-center rounded-[4px] border border-line text-[#b75342]"><Heart className="h-[11px]" /></button>
+    <div
+      data-favorite-item={item.id}
+      className="flex items-center gap-[5px] rounded-[5px] border border-line px-[6px] py-[5px]"
+    >
+      <button
+        type="button"
+        data-action="favorite-select"
+        onClick={onSelect}
+        className="min-w-0 flex-1 truncate text-left text-[11px] font-[550]"
+      >
+        {item.poi.name}
+      </button>
+      <button
+        type="button"
+        data-action="favorite-schedule"
+        onClick={onSchedule}
+        className="rounded-[4px] bg-green px-[5px] py-[3px] text-[10px] text-white"
+      >
+        加入
+      </button>
+      <button
+        type="button"
+        data-action="favorite-remove"
+        aria-label="取消收藏"
+        onClick={onRemove}
+        className="grid h-[22px] w-[22px] place-items-center rounded-[4px] border border-line text-[#b75342]"
+      >
+        <Heart className="h-[11px]" />
+      </button>
     </div>
   )
 }

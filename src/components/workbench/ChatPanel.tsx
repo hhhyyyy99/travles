@@ -29,6 +29,7 @@ import {
   ListChecks,
   MessageCircle,
   PanelLeftClose,
+  Route,
   SendHorizontal,
 } from 'lucide-react'
 import {
@@ -582,7 +583,7 @@ function proposalKindLabel(kind: ProposalKind): string {
   return kind === 'parse' ? '智能解析' : kind === 'day-optimize' ? '天级优化' : '路线优化'
 }
 
-function ChatBubble({
+export function ChatBubble({
   message,
   meta,
   appliedPatch,
@@ -619,6 +620,7 @@ function ChatBubble({
   const chips = roundMeta?.chips ?? []
   const think = message.think ?? roundMeta?.think ?? null
   const sources = message.sources ?? roundMeta?.sources ?? null
+  const geoChecks = roundMeta?.geographicFactCheck ?? []
   const patch = appliedPatch ?? message.appliedPatch ?? null
   const patchExplain = roundMeta?.round === 'patch-explain'
 
@@ -693,6 +695,7 @@ function ChatBubble({
         {(patchExplain || (roundMeta?.warnings?.length ?? 0) > 0) && roundMeta !== null && (
           <PatchExplainDetails meta={roundMeta} />
         )}
+        {geoChecks.length > 0 && <GeographicFactCheckSection checks={geoChecks} />}
         {patch !== null && <AppliedPatchCard record={patch} />}
         {sources !== null && sources.length > 0 && <SourcesSection sources={sources} />}
         {!streaming && <CopyButton content={message.content} />}
@@ -754,6 +757,73 @@ function RoundWarnings({ warnings }: { warnings: ChatRoundWarning[] }) {
           </div>
         </div>
       ))}
+    </div>
+  )
+}
+
+type GeoCheckEntry = NonNullable<ChatMessageMeta['geographicFactCheck']>[number]
+
+const GEO_SOURCE_BADGE: Record<GeoCheckEntry['source'], { label: string; badgeClass: string }> = {
+  amap: { label: '高德校验', badgeClass: 'border-green/35 bg-green/10 text-green' },
+  itinerary: {
+    label: '行程测算',
+    badgeClass: 'border-[#4f6dc2]/35 bg-[#4f6dc2]/10 text-[#4f6dc2]',
+  },
+  model: { label: '模型参考', badgeClass: 'border-[#d97706]/35 bg-[#d97706]/10 text-[#b45309]' },
+}
+
+function formatGeoDuration(durationMin: number): string {
+  const rounded = Math.max(0, Math.round(durationMin))
+  const hours = Math.floor(rounded / 60)
+  const mins = rounded % 60
+  if (hours === 0) return `${mins} 分钟`
+  return mins === 0 ? `${hours} 小时` : `${hours} 小时 ${mins} 分钟`
+}
+
+/** Geographic Reality Check entries (amap / itinerary / model provenance). */
+function GeographicFactCheckSection({ checks }: { checks: GeoCheckEntry[] }) {
+  return (
+    <div
+      data-chat-geo-check
+      className="flex flex-col gap-[5px] rounded-[6px] border border-line bg-white/80 px-[8px] py-[7px] text-[12px]"
+    >
+      <div className="flex items-center gap-[5px] font-[550] text-ink">
+        <Route aria-hidden="true" className="w-[13px] text-green" />
+        路程核验
+      </div>
+      <ul className="space-y-[4px]">
+        {checks.map((check, index) => {
+          const sourceBadge = GEO_SOURCE_BADGE[check.source]
+          return (
+            <li
+              key={`${check.from}-${check.to}-${check.source}-${index}`}
+              data-chat-geo-item
+              data-geo-source={check.source}
+              data-geo-estimated={check.estimated ? 'true' : 'false'}
+              className="flex flex-wrap items-center gap-[5px] text-[11px] leading-[1.5]"
+            >
+              <span className="font-[500] text-ink">
+                {check.from} → {check.to}
+              </span>
+              <span className="text-muted">
+                {check.estimated
+                  ? `约 ${formatGeoDuration(check.durationMin)}`
+                  : formatGeoDuration(check.durationMin)}
+              </span>
+              <span
+                className={`rounded-[4px] border px-[5px] py-[1px] text-[10px] ${sourceBadge.badgeClass}`}
+              >
+                {sourceBadge.label}
+              </span>
+              {check.estimated && (
+                <span className="rounded-[4px] border border-line bg-paper px-[5px] py-[1px] text-[10px] text-muted">
+                  预估
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }

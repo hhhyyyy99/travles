@@ -5,7 +5,7 @@
  * card, spec 用户故事 31). Submitting hands a WorkbenchItemCreateInput to the
  * page, which performs the optimistic create + rollback.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Search } from 'lucide-react'
 import {
   CARD_TYPE_LABEL,
@@ -15,16 +15,110 @@ import {
   type WorkbenchItemCreateInput,
   type PoiRef,
 } from '../../domain/workbench'
-import { searchPlaces, type AmapPlaceResult } from '../../services/amap'
+import {
+  poiRefFromRecommendation,
+  searchRecommendations,
+  type RecommendationPoi,
+} from '../../domain/recommendations'
+import { getAMapStatic, searchPlaces, type AmapPlaceResult } from '../../services/amap'
+import { discoverAmapConfig } from '../../services/amapConfig'
 
 const TYPE_OPTIONS: ItemType[] = ['attraction', 'food', 'stay', 'traffic', 'other']
 
+export type CardSearchCandidate = {
+  id: string
+  name: string
+  address: string
+  poi: PoiRef
+}
+
+export type CardSearchOutcome =
+  | { status: 'ok'; source: 'amap' | 'recommendations'; results: CardSearchCandidate[] }
+  | { status: 'degraded'; message: string }
+  | { status: 'error'; code: 'empty' | 'network'; message: string }
+
+function candidateFromAmap(place: AmapPlaceResult): CardSearchCandidate | null {
+  const poi = poiFromPlace(place)
+  if (!poi) return null
+  return {
+    id: place.id,
+    name: place.name,
+    address: place.address,
+    poi,
+  }
+}
+
+function candidateFromRecommendation(poi: RecommendationPoi): CardSearchCandidate {
+  return {
+    id: poi.id,
+    name: poi.name,
+    address: poi.address || poi.region,
+    poi: poiRefFromRecommendation(poi),
+  }
+}
+
+export async function searchCardCandidates(
+  query: string,
+  options: {
+    tripId?: string
+    searchAmap?: typeof searchPlaces
+    searchBackend?: typeof searchRecommendations
+  } = {},
+): Promise<CardSearchOutcome> {
+  const trimmed = query.trim()
+  if (!trimmed) return { status: 'error', code: 'empty', message: '请输入地点关键词。' }
+  const runAmap = options.searchAmap ?? searchPlaces
+  const runBackend = options.searchBackend ?? searchRecommendations
+  try {
+    const places = await runAmap(trimmed)
+    return {
+      status: 'ok',
+      source: 'amap',
+      results: places
+        .map(candidateFromAmap)
+        .filter((candidate): candidate is CardSearchCandidate => candidate !== null),
+    }
+  } catch (searchError) {
+    const code = (searchError as { code?: string }).code
+    if (code === 'empty') {
+      return { status: 'error', code: 'empty', message: '请输入地点关键词。' }
+    }
+    if (code === 'no-results') {
+      return { status: 'ok', source: 'amap', results: [] }
+    }
+    if (code !== 'unavailable') {
+      return {
+        status: 'error',
+        code: 'network',
+        message: 'POI 搜索失败，请稍后重试或改用自由文本。',
+      }
+    }
+  }
+
+  if (options.tripId) {
+    const fallback = await runBackend(options.tripId, trimmed)
+    if (fallback.ok && fallback.data.length > 0) {
+      return {
+        status: 'ok',
+        source: 'recommendations',
+        results: fallback.data.map(candidateFromRecommendation),
+      }
+    }
+  }
+  return {
+    status: 'degraded',
+    message: '未配置高德地图 Key，暂无法在线搜索地点；请切换到「自由文本」直接添加卡片。',
+  }
+}
+
 export default function AddCardDialog({
+  tripId,
   days,
   defaultDayId,
   onSubmit,
   onClose,
 }: {
+  tripId?: string
   days: WorkbenchDay[]
   defaultDayId: string
   onSubmit: (input: WorkbenchItemCreateInput) => void
@@ -36,26 +130,48 @@ export default function AddCardDialog({
   const [type, setType] = useState<ItemType>('attraction')
   const [note, setNote] = useState('')
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<AmapPlaceResult[]>([])
+  const [results, setResults] = useState<CardSearchCandidate[]>([])
   const [selected, setSelected] = useState<PoiRef | null>(null)
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState('')
+  const [degraded, setDegraded] = useState(false)
+  const [amapAvailable, setAmapAvailable] = useState<boolean>(() => Boolean(getAMapStatic()))
+
+  useEffect(() => {
+    if (amapAvailable) return
+    let active = true
+    void discoverAmapConfig().then((config) => {
+      if (active && config) setAmapAvailable(true)
+    })
+    return () => {
+      active = false
+    }
+  }, [amapAvailable])
 
   const runSearch = async () => {
     const q = query.trim()
     if (!q || searching) return
     setSearching(true)
     setError('')
+    setDegraded(false)
     try {
-      const places = await searchPlaces(q)
-      setResults(places)
-      setSelected(null)
-      if (places.length === 0) setError('没有找到相关地点，可换一个关键词或改用自由文本。')
-    } catch (searchError) {
-      setResults([])
-      setSelected(null)
-      const code = (searchError as { code?: string }).code
-      setError(code === 'empty' ? '请输入地点关键词。' : 'POI 搜索不可用，可改用自由文本添加。')
+      const outcome = await searchCardCandidates(q, { tripId })
+      if (outcome.status === 'ok') {
+        setResults(outcome.results)
+        setSelected(null)
+        if (outcome.results.length === 0) {
+          setError('没有找到相关地点，可换一个关键词或改用自由文本。')
+        }
+      } else if (outcome.status === 'degraded') {
+        setResults([])
+        setSelected(null)
+        setDegraded(true)
+        setError(outcome.message)
+      } else {
+        setResults([])
+        setSelected(null)
+        setError(outcome.message)
+      }
     } finally {
       setSearching(false)
     }
@@ -89,7 +205,10 @@ export default function AddCardDialog({
       >
         <div className="flex items-center gap-[8px]">
           <h2 className="text-[14px] font-[600] text-ink">添加卡片</h2>
-          <span id="workbench-add-card-modes" className="ml-auto flex items-center gap-[2px] rounded-[6px] border border-line p-[2px]">
+          <span
+            id="workbench-add-card-modes"
+            className="ml-auto flex items-center gap-[2px] rounded-[6px] border border-line p-[2px]"
+          >
             <button
               type="button"
               data-add-mode="text"
@@ -97,6 +216,7 @@ export default function AddCardDialog({
               onClick={() => {
                 setMode('text')
                 setError('')
+                setDegraded(false)
               }}
               className={`h-[24px] rounded-[4px] px-[8px] text-[12px] transition-colors ${
                 mode === 'text' ? 'bg-green text-white' : 'text-muted hover:text-ink'
@@ -111,6 +231,7 @@ export default function AddCardDialog({
               onClick={() => {
                 setMode('poi')
                 setError('')
+                setDegraded(false)
               }}
               className={`h-[24px] rounded-[4px] px-[8px] text-[12px] transition-colors ${
                 mode === 'poi' ? 'bg-green text-white' : 'text-muted hover:text-ink'
@@ -193,16 +314,26 @@ export default function AddCardDialog({
                 </button>
               </span>
             </label>
+            {!amapAvailable && !degraded && (
+              <p data-add-degraded-hint className="mt-[6px] text-[11px] text-muted">
+                未检测到高德地图 Key，搜索将尝试行程推荐，也可直接用「自由文本」添加。
+              </p>
+            )}
             {results.length > 0 && (
-              <div data-add-result className="mt-[8px] flex max-h-[140px] flex-col gap-[4px] overflow-y-auto">
+              <div
+                data-add-result
+                className="mt-[8px] flex max-h-[140px] flex-col gap-[4px] overflow-y-auto"
+              >
                 {results.map((place) => (
                   <button
                     key={place.id}
                     type="button"
                     data-add-result-item={place.id}
-                    onClick={() => setSelected(poiFromPlace(place))}
+                    onClick={() => setSelected(place.poi)}
                     className={`rounded-[5px] border px-[8px] py-[5px] text-left text-[12px] transition-colors ${
-                      selected?.name === place.name ? 'border-green bg-paper' : 'border-line hover:border-green'
+                      selected?.name === place.name
+                        ? 'border-green bg-paper'
+                        : 'border-line hover:border-green'
                     }`}
                   >
                     <span className="text-ink">{place.name}</span>
@@ -231,9 +362,28 @@ export default function AddCardDialog({
         </label>
 
         {error && (
-          <p data-add-error role="alert" className="mt-[8px] text-[12px] text-[#b75342]">
-            {error}
-          </p>
+          <div
+            data-add-error
+            data-add-degraded={degraded ? 'true' : undefined}
+            role="alert"
+            className="mt-[8px] flex flex-wrap items-center gap-[6px] text-[12px] text-[#b75342]"
+          >
+            <span>{error}</span>
+            {degraded && mode === 'poi' && (
+              <button
+                type="button"
+                data-action="switch-to-text"
+                onClick={() => {
+                  setMode('text')
+                  setError('')
+                  setDegraded(false)
+                }}
+                className="rounded-[4px] border border-green px-[6px] py-[2px] text-[11px] text-green hover:bg-green hover:text-white transition-colors"
+              >
+                改用自由文本
+              </button>
+            )}
+          </div>
         )}
 
         <div className="mt-[14px] flex justify-end gap-[8px]">
@@ -260,7 +410,9 @@ export default function AddCardDialog({
 }
 
 function dayDateLabelOf(day: WorkbenchDay): string {
-  return /^\d{4}-\d{2}-\d{2}$/.test(day.date) ? `${day.date.slice(5, 7)}.${day.date.slice(8, 10)}` : `D${day.index + 1}`
+  return /^\d{4}-\d{2}-\d{2}$/.test(day.date)
+    ? `${day.date.slice(5, 7)}.${day.date.slice(8, 10)}`
+    : `D${day.index + 1}`
 }
 
 function weekdayOf(day: WorkbenchDay): string {
