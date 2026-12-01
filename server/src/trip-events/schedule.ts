@@ -42,14 +42,22 @@ export async function synchronizeTripSchedule(
     return trip
   }
   const ordered = (Array.isArray(rows) ? rows : [])
-    .map((row, sourceIndex) => ({ row, sourceIndex, id: asText(row?.id), idx: asIndex(row?.idx), date: asDate(row?.date) }))
+    .map((row, sourceIndex) => ({
+      row,
+      sourceIndex,
+      id: asText(row?.id),
+      idx: asIndex(row?.idx),
+      date: asDate(row?.date),
+    }))
     .filter((entry) => entry.id !== '')
     .sort((a, b) => a.idx - b.idx || a.sourceIndex - b.sourceIndex || a.id.localeCompare(b.id))
 
   const fullyDated = ordered.length > 0 && ordered.every((entry) => entry.date !== '')
   const compactDates = options.compactDates === true && fullyDated
   const baseDate = compactDates
-    ? (isValidDateString(trip.startDate) ? trip.startDate : ordered[0]?.date ?? '')
+    ? isValidDateString(trip.startDate)
+      ? trip.startDate
+      : (ordered[0]?.date ?? '')
     : ''
   const updates: DayScheduleUpdate[] = ordered.map((entry, index) => ({
     id: entry.id,
@@ -57,10 +65,13 @@ export async function synchronizeTripSchedule(
     date: compactDates ? addDays(baseDate, index) : entry.date,
   }))
 
-  if (store.updateDaySchedule && updates.some((update, index) => {
-    const entry = ordered[index]
-    return entry !== undefined && (entry.idx !== update.idx || entry.date !== update.date)
-  })) {
+  if (
+    store.updateDaySchedule &&
+    updates.some((update, index) => {
+      const entry = ordered[index]
+      return entry !== undefined && (entry.idx !== update.idx || entry.date !== update.date)
+    })
+  ) {
     try {
       await store.updateDaySchedule(tripId, updates)
     } catch {
@@ -74,6 +85,13 @@ export async function synchronizeTripSchedule(
   const startDate = updates[0]?.date ?? ''
   const endDate = updates[updates.length - 1]?.date ?? ''
   if (!isValidDateString(startDate) || !isValidDateString(endDate)) return trip
+  if (
+    trip.startDate === startDate &&
+    trip.endDate === endDate &&
+    (!trip.planningContext || trip.planningContext.dateStatus === 'confirmed')
+  ) {
+    return trip
+  }
   const updated = await tripRepository.update(tripId, { startDate, endDate })
   return updated.ok ? updated.trip : trip
 }

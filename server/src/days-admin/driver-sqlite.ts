@@ -4,18 +4,60 @@
  * no schema changes, no imports from the trips module. Legs have no FK on
  * items, so the cascade deletes them explicitly (before the items go).
  */
+import { isDeepStrictEqual } from 'node:util'
+import { readDayMetadata } from '../days/metadata.js'
 import type { SqlDatabase, SqlValue } from '../db/driver.js'
+import { recordTripEdit } from '../db/trip-edit-time.js'
 import type { DayRow } from '../days/types.js'
 import type { DayInsert, DaysAdminStoreDriver, DayThemePatch } from './types.js'
 import type { DayScheduleUpdate } from '../trip-events/schedule.js'
 
 const DAY_COLUMNS = 'id, trip_id, idx, date, theme, color, title, note'
 
+function comparableDay(row: DayRow) {
+  return {
+    ...readDayMetadata(row),
+    theme: typeof row.theme === 'string' ? row.theme : '',
+    color: typeof row.color === 'string' ? row.color : '',
+  }
+}
+
 export class SqliteDaysAdminStoreDriver implements DaysAdminStoreDriver {
-  constructor(private readonly db: SqlDatabase) {}
+  constructor(
+    private readonly db: SqlDatabase,
+    private readonly inTransaction = false,
+  ) {}
+
+  async withTransaction<T>(fn: (store: DaysAdminStoreDriver) => Promise<T>): Promise<T> {
+    if (this.inTransaction) return fn(this)
+    if (this.db.withTransaction) {
+      return this.db.withTransaction(async (transactionDb) =>
+        fn(new SqliteDaysAdminStoreDriver(transactionDb, true)),
+      )
+    }
+    await this.db.run('BEGIN IMMEDIATE')
+    try {
+      const result = await fn(new SqliteDaysAdminStoreDriver(this.db, true))
+      await this.db.run('COMMIT')
+      return result
+    } catch (error) {
+      try {
+        await this.db.run('ROLLBACK')
+      } catch {
+        // Connection-level failure — there may be nothing left to roll back.
+      }
+      throw error
+    }
+  }
+
+  private runInTransaction<T>(fn: (store: SqliteDaysAdminStoreDriver) => Promise<T>): Promise<T> {
+    return this.withTransaction((store) => fn(store as SqliteDaysAdminStoreDriver))
+  }
 
   async listDayRows(tripId: string): Promise<DayRow[]> {
-    const { rows } = await this.db.run(`SELECT ${DAY_COLUMNS} FROM days WHERE trip_id = ?`, [tripId])
+    const { rows } = await this.db.run(`SELECT ${DAY_COLUMNS} FROM days WHERE trip_id = ?`, [
+      tripId,
+    ])
     return rows as unknown as DayRow[]
   }
 
@@ -25,10 +67,22 @@ export class SqliteDaysAdminStoreDriver implements DaysAdminStoreDriver {
   }
 
   async insertDayRow(row: DayInsert): Promise<void> {
-    await this.db.run(
-      'INSERT INTO days (id, trip_id, idx, date, theme, color, title, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [row.id, row.tripId, row.idx, row.date, row.theme, row.color, row.title ?? null, row.note ?? null] as SqlValue[],
-    )
+    await this.runInTransaction(async (tx) => {
+      await tx.db.run(
+        'INSERT INTO days (id, trip_id, idx, date, theme, color, title, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          row.id,
+          row.tripId,
+          row.idx,
+          row.date,
+          row.theme,
+          row.color,
+          row.title ?? null,
+          row.note ?? null,
+        ] as SqlValue[],
+      )
+      await recordTripEdit(tx.db, row.tripId)
+    })
   }
 
   async updateDayRow(dayId: string, patch: DayThemePatch): Promise<void> {
@@ -51,8 +105,19 @@ export class SqliteDaysAdminStoreDriver implements DaysAdminStoreDriver {
       args.push(patch.note)
     }
     if (sets.length === 0) return
-    args.push(dayId)
-    await this.db.run(`UPDATE days SET ${sets.join(', ')} WHERE id = ?`, args)
+    await this.runInTransaction(async (tx) => {
+      const before = await tx.getDayRow(dayId)
+      if (!before) return
+      const { rows } = await tx.db.run(
+        `UPDATE days SET ${sets.join(', ')} WHERE id = ? RETURNING ${DAY_COLUMNS}`,
+        [...args, dayId],
+      )
+      const after = rows[0] as DayRow | undefined
+      if (!after || isDeepStrictEqual(comparableDay(before), comparableDay(after))) return
+      if (typeof after.trip_id === 'string' && after.trip_id !== '') {
+        await recordTripEdit(tx.db, after.trip_id)
+      }
+    })
   }
 
   async listItemIdsForDay(dayId: string): Promise<string[]> {
@@ -73,7 +138,13 @@ export class SqliteDaysAdminStoreDriver implements DaysAdminStoreDriver {
   }
 
   async deleteDayRow(dayId: string): Promise<void> {
-    await this.db.run('DELETE FROM days WHERE id = ?', [dayId])
+    await this.runInTransaction(async (tx) => {
+      const { rows } = await tx.db.run('DELETE FROM days WHERE id = ? RETURNING trip_id', [dayId])
+      const tripId = rows[0]?.trip_id
+      if (typeof tripId === 'string' && tripId !== '') {
+        await recordTripEdit(tx.db, tripId)
+      }
+    })
   }
 
   async updateDaySchedule(tripId: string, updates: DayScheduleUpdate[]): Promise<void> {

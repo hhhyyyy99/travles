@@ -13,8 +13,8 @@
  * - Writes return {ok:true, …} | {ok:false, error, code} — the HTTP layer
  *   maps `invalid` → 400, `not_found` → 404, `storage` → 500.
  * - Deleting a day cascades: its items go with it, and legs that reference
-   * those items are removed too (the legs table has no FK on items, so the
-   * driver performs the cleanup explicitly).
+ * those items are removed too (the legs table has no FK on items, so the
+ * driver performs the cleanup explicitly).
  */
 import type { DayRow, CanvasDay } from '../days/types.js'
 import type { DayMetadata, DayMetadataInput } from '../days/metadata.js'
@@ -65,6 +65,8 @@ export interface DaysAdminStoreDriver {
   deleteDayRow(dayId: string): Promise<void>
   /** Reindex a trip's days after a delete or AI patch; optional for old seams. */
   updateDaySchedule?(tripId: string, updates: DayScheduleUpdate[]): Promise<void>
+  /** Optional transaction wrapper so multi-step day writes and trip edit timestamps stay atomic. */
+  withTransaction?<T>(fn: (store: DaysAdminStoreDriver) => Promise<T>): Promise<T>
 }
 
 /** Machine-readable failure class shared with the other repositories. */
@@ -74,9 +76,7 @@ export type DaysAdminErrorCode = 'invalid' | 'not_found' | 'storage'
 export type AdminDay = Omit<CanvasDay, 'items'> & { items: [] }
 
 export type DayWriteResult =
-  | { ok: true; day: AdminDay }
-  | { ok: false; error: string; code: DaysAdminErrorCode }
+  { ok: true; day: AdminDay } | { ok: false; error: string; code: DaysAdminErrorCode }
 
 export type DayDeleteResult =
-  | { ok: true; removedItems: number }
-  | { ok: false; error: string; code: DaysAdminErrorCode }
+  { ok: true; removedItems: number } | { ok: false; error: string; code: DaysAdminErrorCode }
