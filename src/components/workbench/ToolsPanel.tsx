@@ -36,7 +36,11 @@ import type { ToolPanelId } from '../../domain/workbenchTools'
 import type { WorkbenchDay } from '../../domain/workbench'
 import { subscribeTripEvents } from '../../domain/tripEvents'
 
-const PANEL_TITLES: Record<ToolPanelId, string> = { notes: '便签', checklist: '清单', gallery: '图库' }
+const PANEL_TITLES: Record<ToolPanelId, string> = {
+  notes: '便签',
+  checklist: '清单',
+  gallery: '图库',
+}
 const PANEL_EVENT_REASONS: Record<ToolPanelId, ReadonlySet<string>> = {
   notes: new Set(['note_created', 'note_updated', 'note_deleted']),
   checklist: new Set(['checklist_created', 'checklist_updated', 'checklist_deleted']),
@@ -68,9 +72,9 @@ export default function ToolsPanel({
     <aside
       id="tools-panel"
       data-tools-panel={panel}
-      className="flex w-[300px] shrink-0 flex-col border-r border-line bg-white"
+      className="my-[8px] mr-[4px] flex w-[300px] shrink-0 flex-col rounded-r-[20px] border-r border-black/[0.06] bg-white shadow-[0_0_24px_rgba(0,0,0,0.05)]"
     >
-      <header className="flex shrink-0 items-center border-b border-line px-[12px] py-[8px] text-[13px] font-[550]">
+      <header className="flex shrink-0 items-center border-b border-black/[0.05] px-[14px] py-[12px] text-[13px] font-[550]">
         {PANEL_TITLES[panel]}
         <button
           type="button"
@@ -78,7 +82,7 @@ export default function ToolsPanel({
           title="收起工具面板"
           aria-label="收起工具面板"
           onClick={onClose}
-          className="ml-auto grid h-[26px] w-[26px] place-items-center rounded-[5px] border border-line text-muted hover:border-green hover:text-green transition-colors"
+          className="ml-auto grid h-[26px] w-[26px] place-items-center rounded-full border border-line text-muted hover:border-green hover:text-green transition-colors"
         >
           ✕
         </button>
@@ -290,14 +294,18 @@ function ChecklistPanel({ tripId }: { tripId: string }) {
 
   const toggleEntry = async (item: ChecklistItem) => {
     // Optimistic flip; the server response (or rollback on failure) wins.
-    setItems((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, done: !entry.done } : entry)))
+    setItems((prev) =>
+      prev.map((entry) => (entry.id === item.id ? { ...entry, done: !entry.done } : entry)),
+    )
     const result = await toggleChecklistEntry(tripId, item.id, !item.done)
     if (result.ok) {
       setItems((prev) => mergeById(prev, result.data))
     } else {
       // If a remote refresh already supplied a newer value, preserve it. The
       // rollback only applies while the optimistic value is still present.
-      setItems((prev) => prev.map((entry) => (entry.id === item.id && entry.done === !item.done ? item : entry)))
+      setItems((prev) =>
+        prev.map((entry) => (entry.id === item.id && entry.done === !item.done ? item : entry)),
+      )
       setStatus({ kind: 'error', message: result.error })
     }
   }
@@ -352,7 +360,9 @@ function ChecklistPanel({ tripId }: { tripId: string }) {
               onChange={() => void toggleEntry(item)}
               className="mt-[2px] h-[14px] w-[14px] accent-[#3f7d5c]"
             />
-            <span className={`min-w-0 flex-1 text-[12px] leading-[1.6] ${item.done ? 'text-muted line-through' : 'text-ink'}`}>
+            <span
+              className={`min-w-0 flex-1 text-[12px] leading-[1.6] ${item.done ? 'text-muted line-through' : 'text-ink'}`}
+            >
               {item.content}
             </span>
             <button
@@ -474,8 +484,17 @@ function GalleryPanel({ tripId, days }: { tripId: string; days: WorkbenchDay[] }
       <GallerySection title="上传的图片" emptyText="还没有手动上传的图片。">
         {uploads.map((image) => (
           <figure key={image.id} data-gallery-upload-id={image.id} className="relative">
-            <img src={image.url} alt={image.caption} data-gallery-image={image.id} className="h-[80px] w-full rounded-[6px] border border-line object-cover" />
-            {image.caption && <figcaption className="mt-[2px] truncate text-[10px] text-muted">{image.caption}</figcaption>}
+            <img
+              src={image.url}
+              alt={image.caption}
+              data-gallery-image={image.id}
+              className="h-[80px] w-full rounded-[6px] border border-line object-cover"
+            />
+            {image.caption && (
+              <figcaption className="mt-[2px] truncate text-[10px] text-muted">
+                {image.caption}
+              </figcaption>
+            )}
             <button
               type="button"
               data-action="delete-gallery"
@@ -501,7 +520,11 @@ function GalleryPanel({ tripId, days }: { tripId: string; days: WorkbenchDay[] }
               data-gallery-card-image={image.itemId}
               className="h-[80px] w-full rounded-[6px] border border-line object-cover"
             />
-            {image.caption && <figcaption className="mt-[2px] truncate text-[10px] text-muted">{image.caption}</figcaption>}
+            {image.caption && (
+              <figcaption className="mt-[2px] truncate text-[10px] text-muted">
+                {image.caption}
+              </figcaption>
+            )}
           </figure>
         ))}
       </GallerySection>
@@ -509,15 +532,27 @@ function GalleryPanel({ tripId, days }: { tripId: string; days: WorkbenchDay[] }
   )
 }
 
-function GallerySection({ title, emptyText, children }: { title: string; emptyText: string; children: React.ReactNode }) {
-  const hasChildren = Array.isArray(children) ? children.length > 0 : children !== null && children !== undefined
+function GallerySection({
+  title,
+  emptyText,
+  children,
+}: {
+  title: string
+  emptyText: string
+  children: React.ReactNode
+}) {
+  const hasChildren = Array.isArray(children)
+    ? children.length > 0
+    : children !== null && children !== undefined
   return (
     <section data-gallery-section className="px-[12px] pb-[12px] pt-[10px]">
       <h3 className="mb-[8px] text-[11px] text-muted">{title}</h3>
       {hasChildren ? (
         <div className="grid grid-cols-2 gap-[8px]">{children}</div>
       ) : (
-        <p className="rounded-[6px] border border-dashed border-line px-[10px] py-[12px] text-[11px] text-muted">{emptyText}</p>
+        <p className="rounded-[6px] border border-dashed border-line px-[10px] py-[12px] text-[11px] text-muted">
+          {emptyText}
+        </p>
       )}
     </section>
   )

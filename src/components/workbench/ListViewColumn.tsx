@@ -76,13 +76,13 @@ export default function ListViewColumn({
   return (
     <div
       id="workbench-list"
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent"
       aria-busy={syncing}
     >
       {syncing && (
         <div
           data-list-syncing
-          className="pointer-events-none absolute right-[14px] top-[58px] z-[10] inline-flex items-center gap-[5px] rounded-[5px] border border-line bg-white/95 px-[8px] py-[4px] text-[11px] text-muted shadow-sm"
+          className="lj-float-pill pointer-events-none absolute right-[16px] top-[58px] z-[10] inline-flex items-center gap-[5px] rounded-full px-[10px] py-[5px] text-[11px] text-muted"
           aria-live="polite"
         >
           <span
@@ -96,7 +96,7 @@ export default function ListViewColumn({
         id="workbench-list-tabs"
         role="tablist"
         aria-label="按天切换列表"
-        className="flex shrink-0 items-center gap-[6px] overflow-x-auto border-b border-line bg-white px-[14px] py-[8px]"
+        className="flex shrink-0 items-center gap-[8px] overflow-x-auto px-[16px] py-[10px]"
       >
         {days.map((day) => {
           const active = day.id === selected?.id
@@ -108,19 +108,21 @@ export default function ListViewColumn({
               aria-selected={active}
               data-list-tab={day.id}
               onClick={() => setSelectedId(day.id)}
-              className={`flex shrink-0 items-center gap-[6px] rounded-[6px] border px-[10px] py-[4px] text-[12px] transition-colors ${
+              className={`flex shrink-0 items-center gap-[6px] rounded-full px-[12px] py-[5px] text-[12px] font-medium transition-all ${
                 active
-                  ? 'border-green bg-green/10 text-ink'
-                  : 'border-line bg-white text-muted hover:text-ink'
+                  ? 'bg-green text-white shadow-[0_2px_8px_rgba(35,106,81,0.22)]'
+                  : 'border border-black/[0.06] bg-white/90 text-muted hover:border-green/40 hover:text-ink'
               }`}
             >
               <span
                 aria-hidden="true"
-                className="inline-block h-[8px] w-[8px] rounded-full"
+                className={`inline-block h-[8px] w-[8px] rounded-full ${active ? 'ring-1 ring-white/60' : ''}`}
                 style={{ backgroundColor: dayAccentColor(day.color, day.index) }}
               />
               {dayDateLabel(day.date) || `D${day.index + 1}`}
-              <span className="text-[11px]">{weekdayLabel(day.date) || `D${day.index + 1}`}</span>
+              <span className={`text-[11px] ${active ? 'text-white/85' : ''}`}>
+                {weekdayLabel(day.date) || `D${day.index + 1}`}
+              </span>
             </button>
           )
         })}
@@ -131,7 +133,7 @@ export default function ListViewColumn({
             onClick={onAddDay}
             title="添加一天"
             aria-label="添加一天"
-            className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-[6px] border border-dashed border-line text-[14px] text-muted hover:border-green hover:text-green transition-colors"
+            className="grid h-[28px] w-[28px] shrink-0 place-items-center rounded-full border border-dashed border-black/[0.14] bg-white/85 text-[14px] text-muted hover:border-green hover:text-green transition-colors"
           >
             +
           </button>
@@ -141,7 +143,7 @@ export default function ListViewColumn({
       {selected === null ? (
         <p
           id="workbench-list-empty"
-          className="m-[16px] self-center border border-dashed border-line rounded-[8px] px-[28px] py-[36px] text-[13px] text-muted"
+          className="m-[16px] self-center rounded-[18px] border border-dashed border-line bg-white/85 px-[32px] py-[40px] text-[13px] text-muted shadow-sm"
         >
           这份行程还没有安排 —— 等旅记帮你规划，或稍后再来看看。
         </p>
@@ -185,9 +187,9 @@ function DayTimeline({
   return (
     <section
       data-list-day={day.id}
-      className="mx-auto my-[16px] flex w-full max-w-[560px] flex-col rounded-[8px] border border-line bg-white"
+      className="mx-auto my-[16px] flex w-full max-w-[580px] flex-col rounded-[18px] border border-black/[0.06] bg-white shadow-[0_4px_18px_rgba(0,0,0,0.05)]"
     >
-      <header className="shrink-0 border-b border-line px-[16px] py-[12px]">
+      <header className="shrink-0 border-b border-black/[0.05] px-[18px] py-[14px]">
         <div className="flex items-center gap-[8px]">
           <span
             aria-hidden="true"

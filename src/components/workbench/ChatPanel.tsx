@@ -80,7 +80,7 @@ export default function ChatPanel({
   tripId: string
   /** One-shot sentence supplied by quick intake; sent after empty history loads. */
   initialPrompt?: string
-  onCollapse: () => void
+  onCollapse?: () => void
   /** Clicking an inline POI link in an AI message (ticket 07, map linkage). */
   onFocusPoi?: (poi: ChatPoiLink) => void
   /**
@@ -278,19 +278,23 @@ export default function ChatPanel({
 
   return (
     <div className="flex h-full flex-col" aria-busy={historyLoading || sending}>
-      <div className="flex items-center gap-[8px] border-b border-line px-[14px] py-[10px] text-[13px] font-[550]">
-        <MessageCircle aria-hidden="true" className="w-[15px] text-green" />
-        旅记 AI
-        <button
-          type="button"
-          data-action="collapse-ai"
-          title="收起 AI 栏"
-          aria-label="收起 AI 栏"
-          onClick={onCollapse}
-          className="ml-auto grid h-[28px] w-[28px] place-items-center rounded-[5px] border border-line text-muted hover:border-green hover:text-green transition-colors"
-        >
-          <PanelLeftClose aria-hidden="true" className="w-[14px]" />
-        </button>
+      <div className="flex items-center gap-[8px] px-[16px] pt-[12px] pb-[8px] text-[13.5px] font-[600]">
+        <span className="grid h-[24px] w-[24px] place-items-center rounded-full bg-green-soft text-green">
+          <MessageCircle aria-hidden="true" className="w-[13px]" />
+        </span>
+        <span className="text-green">旅记 AI</span>
+        {onCollapse && (
+          <button
+            type="button"
+            data-action="collapse-ai"
+            title="收起 AI 栏"
+            aria-label="收起 AI 栏"
+            onClick={onCollapse}
+            className="ml-auto grid h-[28px] w-[28px] place-items-center rounded-full bg-[#f3f6f7] text-muted transition-colors hover:bg-green-soft hover:text-green"
+          >
+            <PanelLeftClose aria-hidden="true" className="w-[14px]" />
+          </button>
+        )}
       </div>
 
       <div
@@ -372,45 +376,49 @@ export default function ChatPanel({
       {sendState.status === 'error' && <ChatErrorBanner error={sendState.error} />}
 
       <form
-        className="flex items-end gap-[8px] border-t border-line px-[12px] py-[10px]"
+        className="px-[12px] pt-[6px] pb-[12px]"
         onSubmit={(event) => {
           event.preventDefault()
           void handleSend(input)
         }}
       >
-        <textarea
-          id="chat-input"
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          placeholder={sending ? '旅记正在回复…' : '询问行程、路况、住宿，或粘贴攻略…'}
-          disabled={sending}
-          aria-label="输入消息"
-          rows={2}
-          className="min-h-[34px] max-h-[88px] min-w-0 flex-1 resize-y rounded-[6px] border border-line bg-white px-[10px] py-[7px] text-[13px] leading-[1.5] outline-none placeholder:text-muted focus:border-green"
-        />
-        <div className="flex shrink-0 flex-col gap-[5px]">
-          {onRequestProposal && (
+        <div className="rounded-[20px] border border-black/[0.06] bg-white p-[10px] shadow-[0_5px_20px_rgba(0,0,0,0.08)]">
+          <textarea
+            id="chat-input"
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder={sending ? '旅记正在回复…' : '询问行程、路况、住宿，或粘贴攻略…'}
+            disabled={sending}
+            aria-label="输入消息"
+            rows={2}
+            className="min-h-[38px] max-h-[88px] w-full resize-none border-0 bg-transparent px-[6px] py-[2px] text-[13px] leading-[1.5] text-ink outline-none placeholder:text-muted/75"
+          />
+          <div className="mt-[6px] flex items-center justify-between gap-[8px]">
+            {onRequestProposal ? (
+              <button
+                type="button"
+                data-action="ai-parse"
+                disabled={sending || proposalState?.status === 'loading' || input.trim() === ''}
+                onClick={() => onRequestProposal({ kind: 'parse', text: input.trim() })}
+                className="inline-flex h-[28px] items-center justify-center gap-[4px] rounded-full border border-black/[0.08] bg-[#f7f9f8] px-[10px] text-[11px] font-[500] text-ink transition-colors hover:border-green hover:bg-green-soft hover:text-green disabled:opacity-40"
+              >
+                <FileText aria-hidden="true" className="w-[12px] text-green" />
+                智能解析
+              </button>
+            ) : (
+              <span />
+            )}
             <button
-              type="button"
-              data-action="ai-parse"
-              disabled={sending || proposalState?.status === 'loading' || input.trim() === ''}
-              onClick={() => onRequestProposal({ kind: 'parse', text: input.trim() })}
-              className="inline-flex h-[28px] items-center justify-center gap-[4px] rounded-[5px] border border-green/40 px-[7px] text-[11px] text-green transition-colors hover:bg-green hover:text-white disabled:opacity-40"
+              id="chat-send"
+              type="submit"
+              data-action="chat-send"
+              disabled={sending || input.trim() === ''}
+              aria-label="发送消息"
+              className="grid h-[32px] w-[32px] place-items-center rounded-full bg-green text-white shadow-2xs transition-colors hover:bg-green-deep disabled:opacity-40"
             >
-              <FileText aria-hidden="true" className="w-[13px]" />
-              智能解析
+              <SendHorizontal aria-hidden="true" className="w-[14px]" />
             </button>
-          )}
-          <button
-            id="chat-send"
-            type="submit"
-            data-action="chat-send"
-            disabled={sending || input.trim() === ''}
-            aria-label="发送消息"
-            className="grid h-[34px] w-[34px] self-end place-items-center rounded-[6px] bg-green text-white transition-opacity disabled:opacity-40"
-          >
-            <SendHorizontal aria-hidden="true" className="w-[15px]" />
-          </button>
+          </div>
         </div>
       </form>
     </div>

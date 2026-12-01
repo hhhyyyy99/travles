@@ -22,7 +22,6 @@ import {
   ChevronRight,
   Crosshair,
   Heart,
-  Map as MapIcon,
   MapPin,
   Maximize2,
   PanelRightClose,
@@ -100,7 +99,7 @@ export interface MapPanelProps {
   selectedItemId: string | null
   /** Marker clicks and the detail card's close button both land here. */
   onSelectItem: (itemId: string | null) => void
-  onCollapse: () => void
+  onCollapse?: () => void
   /**
    * AI-message POI link focus (ticket 07): panning only — no detail card,
    * since the POI is not an itinerary item. Change of value re-centers.
@@ -613,21 +612,6 @@ export default function MapPanel({
 
   return (
     <div className="flex h-full flex-col" aria-busy={syncing}>
-      <div className="flex items-center gap-[8px] border-b border-line px-[14px] py-[10px] text-[13px] font-[550]">
-        <MapIcon aria-hidden="true" className="w-[15px] text-green" />
-        路线地图
-        <button
-          type="button"
-          data-action="collapse-map"
-          title="收起地图栏"
-          aria-label="收起地图栏"
-          onClick={onCollapse}
-          className="ml-auto grid h-[28px] w-[28px] place-items-center rounded-[5px] border border-line text-muted hover:border-green hover:text-green transition-colors"
-        >
-          <PanelRightClose aria-hidden="true" className="w-[14px]" />
-        </button>
-      </div>
-
       <div
         ref={mapBodyRef}
         className="relative min-h-0 flex-1"
@@ -639,10 +623,23 @@ export default function MapPanel({
           className="h-full w-full"
           aria-label="行程路线地图"
         />
+        {onCollapse && (
+          <button
+            type="button"
+            data-action="collapse-map"
+            title="收起地图栏"
+            aria-label="收起地图栏"
+            onClick={onCollapse}
+            className="lj-float-pill absolute left-[10px] top-[10px] z-[500] inline-flex h-[32px] items-center gap-[5px] rounded-full px-[11px] text-[12px] font-medium text-ink hover:border-green hover:text-green transition-colors"
+          >
+            <PanelRightClose aria-hidden="true" className="w-[14px]" />
+            收起
+          </button>
+        )}
         {tileError && (
           <div
             id="workbench-map-error"
-            className="absolute inset-x-[10px] top-[8px] rounded-[5px] bg-white/95 px-[10px] py-[6px] text-[11px] text-muted shadow-sm"
+            className={`absolute inset-x-[10px] z-[490] rounded-[12px] bg-white/95 px-[12px] py-[7px] text-[11px] text-muted shadow-sm ${onCollapse ? 'top-[50px]' : 'top-[10px]'}`}
           >
             底图暂不可用，地点与路线示意仍可查看。
           </div>
@@ -650,7 +647,7 @@ export default function MapPanel({
         {syncing && (
           <div
             data-map-syncing
-            className="pointer-events-none absolute left-[8px] top-[8px] z-[510] inline-flex items-center gap-[5px] rounded-[5px] border border-line bg-white/95 px-[8px] py-[4px] text-[11px] text-muted shadow-sm"
+            className={`lj-float-pill pointer-events-none absolute left-[10px] z-[510] inline-flex items-center gap-[5px] rounded-full px-[10px] py-[5px] text-[11px] text-muted ${onCollapse ? 'top-[50px]' : 'top-[10px]'}`}
             aria-live="polite"
           >
             <span
@@ -662,7 +659,7 @@ export default function MapPanel({
         )}
 
         {/* 右上 总览/按日 下拉 */}
-        <div className="absolute right-[8px] top-[8px] z-[500]">
+        <div className="absolute right-[10px] top-[10px] z-[500]">
           <button
             type="button"
             data-action="map-view-toggle"
@@ -670,7 +667,7 @@ export default function MapPanel({
             aria-haspopup="listbox"
             aria-expanded={viewDropdownOpen}
             onClick={() => setViewDropdownOpen((open) => !open)}
-            className="rounded-[5px] border border-line bg-white px-[10px] py-[4px] text-[12px] font-[550] text-ink shadow-sm hover:border-green transition-colors"
+            className="lj-float-pill rounded-full px-[12px] py-[5px] text-[12px] font-[550] text-ink hover:border-green transition-colors"
           >
             {viewDayId ? viewDropdownLabel(days, viewDayId) : '总览'} ▾
           </button>
@@ -679,7 +676,7 @@ export default function MapPanel({
               id="workbench-map-view-menu"
               role="listbox"
               aria-label="地图视野"
-              className="mt-[4px] max-h-[260px] overflow-y-auto rounded-[6px] border border-line bg-white py-[4px] text-[12px] shadow-md"
+              className="mt-[6px] max-h-[260px] overflow-y-auto rounded-[14px] border border-black/[0.06] bg-white py-[6px] text-[12px] shadow-[0_9px_24px_rgba(0,0,0,0.12)]"
             >
               <li>
                 <button
@@ -903,7 +900,7 @@ export default function MapPanel({
             <div
               data-recommendation-drawer
               style={{ height: effectiveDrawerHeight }}
-              className="pointer-events-auto mb-[6px] flex flex-col overflow-hidden rounded-[7px] border border-line bg-white/95 shadow-lg backdrop-blur-sm"
+              className="pointer-events-auto mb-[8px] flex flex-col overflow-hidden rounded-[18px] border border-black/[0.06] bg-white/95 shadow-[0_9px_24px_rgba(0,0,0,0.12)] backdrop-blur-md"
             >
               <DrawerResizeHandle
                 height={effectiveDrawerHeight}
@@ -1209,7 +1206,7 @@ export default function MapPanel({
 
           <div
             data-map-tool-bar
-            className="pointer-events-auto ml-[44px] inline-flex w-fit max-w-[calc(100%-44px)] flex-wrap items-center gap-[5px] rounded-[7px] border border-line bg-white/95 p-[5px] shadow-md backdrop-blur-sm"
+            className="pointer-events-auto ml-[44px] inline-flex w-fit max-w-[calc(100%-44px)] flex-wrap items-center gap-[4px] rounded-[18px] border border-black/[0.06] bg-white/95 p-[4px] shadow-[0_6px_20px_rgba(0,0,0,0.10)] backdrop-blur-md"
           >
             <button
               type="button"
@@ -1219,7 +1216,7 @@ export default function MapPanel({
                 setRecommendationsEnabled((current) => !current)
                 setRecommendationPanel(null)
               }}
-              className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${recommendationsEnabled ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}
+              className={`flex items-center gap-[4px] rounded-full px-[9px] py-[5px] text-[11px] font-medium transition-colors ${recommendationsEnabled ? 'bg-green text-white shadow-xs' : 'text-muted hover:bg-paper hover:text-ink'}`}
             >
               <Search className="h-[12px]" />
               推荐
@@ -1229,7 +1226,7 @@ export default function MapPanel({
               data-action="map-stash-toggle"
               aria-pressed={recommendationPanel === 'stash'}
               onClick={() => toggleRecommendationPanel('stash')}
-              className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${recommendationPanel === 'stash' ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}
+              className={`flex items-center gap-[4px] rounded-full px-[9px] py-[5px] text-[11px] font-medium transition-colors ${recommendationPanel === 'stash' ? 'bg-green text-white shadow-xs' : 'text-muted hover:bg-paper hover:text-ink'}`}
             >
               <Bookmark className="h-[12px]" />
               待计划 <span className="text-[10px]">{stash.length}</span>
@@ -1240,7 +1237,7 @@ export default function MapPanel({
               aria-pressed={stashMapEnabled}
               onClick={() => setStashMapEnabled((current) => !current)}
               title={stashMapEnabled ? '隐藏地图上的待计划点位' : '在地图上显示待计划点位'}
-              className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${stashMapEnabled ? 'border-[#d97706] bg-[#d97706] text-white' : 'border-line text-muted hover:border-[#d97706]'}`}
+              className={`flex items-center gap-[4px] rounded-full px-[9px] py-[5px] text-[11px] font-medium transition-colors ${stashMapEnabled ? 'bg-[#d97706] text-white shadow-xs' : 'text-muted hover:bg-paper hover:text-[#d97706]'}`}
             >
               <MapPin className="h-[12px]" />
               待计划标点
@@ -1250,7 +1247,7 @@ export default function MapPanel({
               data-action="map-favorites-toggle"
               aria-pressed={recommendationPanel === 'favorites'}
               onClick={() => toggleRecommendationPanel('favorites')}
-              className={`flex items-center gap-[4px] rounded-[5px] border px-[7px] py-[4px] text-[11px] ${recommendationPanel === 'favorites' ? 'border-green bg-green text-white' : 'border-line text-muted hover:border-green'}`}
+              className={`flex items-center gap-[4px] rounded-full px-[9px] py-[5px] text-[11px] font-medium transition-colors ${recommendationPanel === 'favorites' ? 'bg-green text-white shadow-xs' : 'text-muted hover:bg-paper hover:text-ink'}`}
             >
               <Heart className="h-[12px]" />
               收藏 <span className="text-[10px]">{favorites.length}</span>

@@ -637,14 +637,14 @@ export default function WorkbenchPage({
           />
         )}
         {state.status !== 'ready' && (
-          <header className="flex h-[60px] shrink-0 items-center gap-[16px] border-b border-line bg-white px-[16px]">
+          <header className="flex h-[58px] shrink-0 items-center gap-[12px] border-b border-black/[0.06] bg-white/95 px-[16px] backdrop-blur">
             <button
               id="workbench-back"
               type="button"
               title="返回行程列表"
               aria-label="返回行程列表"
               onClick={onBack}
-              className="grid h-[36px] w-[36px] place-items-center rounded-[5px] border border-line text-muted hover:border-green hover:text-green transition-colors"
+              className="grid h-[34px] w-[34px] place-items-center rounded-full border border-black/[0.08] bg-white text-muted transition-colors hover:border-green hover:text-green"
             >
               ←
             </button>
@@ -662,21 +662,25 @@ export default function WorkbenchPage({
         {compactViewport && <MobileWorkbenchTabs active={mobilePane} onChange={setMobilePane} />}
 
         <div
-          className={`flex min-h-0 flex-1 ${compactViewport ? 'flex-col' : ''}`}
+          className={`lj-dot-grid flex min-h-0 flex-1 ${compactViewport ? 'flex-col' : ''}`}
           data-workbench-panels
         >
-          {/* 左栏 AI —— 可拖拽调宽、可收起 */}
+          {/* 左栏 AI —— pitravel 悬浮右侧圆角白面板 */}
           {aiVisible ? (
             <>
               <div
                 id="workbench-column-ai"
-                className={`flex min-h-0 shrink-0 flex-col border-r border-line bg-white ${compactViewport ? 'w-full flex-1 border-r-0' : ''}`}
+                className={`flex min-h-0 shrink-0 flex-col bg-white ${
+                  compactViewport
+                    ? 'w-full flex-1 overflow-hidden'
+                    : 'rounded-r-[20px] shadow-[0_0_24px_rgba(0,0,0,0.05)] border-r border-black/[0.04]'
+                }`}
                 style={compactViewport ? undefined : { width: layout.aiWidth }}
               >
                 <ChatPanel
                   tripId={tripId}
                   initialPrompt={plannerInitialPrompt}
-                  onCollapse={() => toggle('ai')}
+                  onCollapse={compactViewport ? undefined : () => toggle('ai')}
                   onFocusPoi={setMapFocus}
                   onTripPatched={handleTripPatched}
                   proposalState={proposalState}
@@ -689,27 +693,28 @@ export default function WorkbenchPage({
               {!compactViewport && <AiResizeHandle width={layout.aiWidth} onResize={resizeAi} />}
             </>
           ) : (
-            <CollapsedRail
-              id="workbench-rail-ai"
-              label="旅记 AI"
-              icon={<MessageCircle aria-hidden="true" className="w-[16px]" />}
-              onExpand={() => toggle('ai')}
-            />
+            !compactViewport && (
+              <CollapsedRail
+                id="workbench-rail-ai"
+                label="旅记 AI"
+                icon={<MessageCircle aria-hidden="true" className="w-[16px]" />}
+                onExpand={() => toggle('ai')}
+              />
+            )
           )}
 
-          {/* 中栏 行程画布 —— 可收起 */}
+          {/* 中栏 行程画布 —— 悬浮轻顶栏 + 圆点画布 */}
           {canvasVisible ? (
             <div
               id="workbench-column-canvas"
               className={`flex min-h-0 min-w-0 flex-1 flex-col ${compactViewport ? 'w-full' : ''}`}
             >
-              <div className="flex shrink-0 items-center border-b border-line bg-white px-[14px] py-[8px] text-[13px] font-[550]">
-                行程画布
+              <div className="flex shrink-0 items-center gap-[10px] px-[14px] pt-[10px] pb-[6px] text-[13px] font-[550]">
                 <ViewToggle view={layout.view} onChange={setView} />
                 {isBusy && (
                   <span
                     data-workbench-syncing
-                    className="ml-[10px] inline-flex items-center gap-[5px] text-[11px] font-normal text-muted"
+                    className="inline-flex items-center gap-[5px] rounded-full bg-white/90 px-[10px] py-[3px] text-[11px] font-normal text-muted shadow-2xs"
                     aria-live="polite"
                   >
                     <span
@@ -719,16 +724,18 @@ export default function WorkbenchPage({
                     正在同步路线
                   </span>
                 )}
-                <button
-                  type="button"
-                  data-action="collapse-canvas"
-                  title="收起画布栏"
-                  aria-label="收起画布栏"
-                  onClick={() => toggle('canvas')}
-                  className="ml-auto grid h-[28px] w-[28px] place-items-center rounded-[5px] border border-line text-muted hover:border-green hover:text-green transition-colors"
-                >
-                  <PanelLeftClose aria-hidden="true" className="w-[14px]" />
-                </button>
+                {!compactViewport && (
+                  <button
+                    type="button"
+                    data-action="collapse-canvas"
+                    title="收起画布栏"
+                    aria-label="收起画布栏"
+                    onClick={() => toggle('canvas')}
+                    className="lj-float-pill ml-auto grid h-[28px] w-[28px] place-items-center rounded-full text-muted hover:text-green transition-colors"
+                  >
+                    <PanelLeftClose aria-hidden="true" className="w-[14px]" />
+                  </button>
+                )}
               </div>
               {actionError && (
                 <p
@@ -799,19 +806,25 @@ export default function WorkbenchPage({
               )}
             </div>
           ) : (
-            <CollapsedRail
-              id="workbench-rail-canvas"
-              label="行程画布"
-              icon={<Sparkles aria-hidden="true" className="w-[16px]" />}
-              onExpand={() => toggle('canvas')}
-            />
+            !compactViewport && (
+              <CollapsedRail
+                id="workbench-rail-canvas"
+                label="行程画布"
+                icon={<Sparkles aria-hidden="true" className="w-[16px]" />}
+                onExpand={() => toggle('canvas')}
+              />
+            )
           )}
 
-          {/* 右栏 地图 —— 可收起（ticket 05：真实路线投影 + 画布联动） */}
+          {/* 右栏 地图 —— pitravel 左侧圆角悬浮地图栏 */}
           {mapVisible ? (
             <div
               id="workbench-column-map"
-              className={`flex min-h-0 shrink-0 flex-col border-l border-line bg-white ${compactViewport ? 'w-full flex-1 border-l-0' : 'w-[320px]'}`}
+              className={`flex min-h-0 shrink-0 flex-col bg-white ${
+                compactViewport
+                  ? 'w-full flex-1 overflow-hidden'
+                  : 'w-[320px] xl:w-[370px] rounded-l-[20px] overflow-hidden shadow-[0_0_24px_rgba(0,0,0,0.05)] border-l border-black/[0.04]'
+              }`}
             >
               <MapPanel
                 tripId={tripId}
@@ -819,7 +832,7 @@ export default function WorkbenchPage({
                 legs={state.status === 'ready' ? state.data.legs : []}
                 selectedItemId={selectedItemId}
                 onSelectItem={setSelectedItemId}
-                onCollapse={() => toggle('map')}
+                onCollapse={compactViewport ? undefined : () => toggle('map')}
                 focus={mapFocus}
                 onSchedulePoi={handleSchedulePoi}
                 onScheduleStash={handleScheduleStash}
@@ -828,12 +841,14 @@ export default function WorkbenchPage({
               />
             </div>
           ) : (
-            <CollapsedRail
-              id="workbench-rail-map"
-              label="路线地图"
-              icon={<MapIcon aria-hidden="true" className="w-[16px]" />}
-              onExpand={() => toggle('map')}
-            />
+            !compactViewport && (
+              <CollapsedRail
+                id="workbench-rail-map"
+                label="路线地图"
+                icon={<MapIcon aria-hidden="true" className="w-[16px]" />}
+                onExpand={() => toggle('map')}
+              />
+            )
           )}
         </div>
 
@@ -901,7 +916,7 @@ function MobileWorkbenchTabs({
       id="workbench-mobile-tabs"
       role="tablist"
       aria-label="工作台视图"
-      className="flex h-[46px] shrink-0 items-center gap-[4px] border-b border-line bg-white px-[8px]"
+      className="flex shrink-0 items-center gap-[6px] border-b border-black/[0.05] bg-white/95 px-[12px] py-[8px] backdrop-blur"
     >
       {tabs.map((tab) => (
         <button
@@ -912,12 +927,14 @@ function MobileWorkbenchTabs({
           aria-controls={`workbench-column-${tab.id === 'chat' ? 'ai' : tab.id}`}
           data-workbench-mobile-tab={tab.id}
           onClick={() => onChange(tab.id)}
-          className={`flex h-[32px] min-w-0 flex-1 items-center justify-center gap-[5px] rounded-[5px] px-[8px] text-[12px] transition-colors ${
-            active === tab.id ? 'bg-green text-white' : 'text-muted hover:bg-paper hover:text-ink'
+          className={`flex h-[34px] min-w-0 flex-1 items-center justify-center gap-[5px] rounded-full px-[10px] text-[12px] font-[550] transition-all ${
+            active === tab.id
+              ? 'bg-green text-white shadow-[0_2px_8px_rgba(35,106,81,0.22)]'
+              : 'bg-[#f3f6f7] text-muted hover:bg-green-soft/60 hover:text-ink'
           }`}
         >
           {tab.icon}
-          {tab.label}
+          <span className="truncate">{tab.label}</span>
         </button>
       ))}
     </nav>
@@ -978,7 +995,7 @@ function ViewToggle({
   return (
     <span
       id="workbench-view-toggle"
-      className="ml-[12px] flex items-center gap-[2px] rounded-[6px] border border-line p-[2px]"
+      className="lj-float-pill flex items-center gap-[2px] rounded-full p-[3px]"
     >
       <button
         type="button"
@@ -986,8 +1003,8 @@ function ViewToggle({
         aria-pressed={view === 'canvas'}
         title="画布视图"
         onClick={() => onChange('canvas')}
-        className={`flex h-[24px] items-center gap-[4px] rounded-[4px] px-[8px] text-[12px] transition-colors ${
-          view === 'canvas' ? 'bg-green text-white' : 'text-muted hover:text-ink'
+        className={`flex h-[26px] items-center gap-[4px] rounded-full px-[10px] text-[12px] font-[550] transition-colors ${
+          view === 'canvas' ? 'bg-green text-white shadow-2xs' : 'text-muted hover:text-ink'
         }`}
       >
         <LayoutGrid aria-hidden="true" className="w-[13px]" />
@@ -999,8 +1016,8 @@ function ViewToggle({
         aria-pressed={view === 'list'}
         title="列表视图"
         onClick={() => onChange('list')}
-        className={`flex h-[24px] items-center gap-[4px] rounded-[4px] px-[8px] text-[12px] transition-colors ${
-          view === 'list' ? 'bg-green text-white' : 'text-muted hover:text-ink'
+        className={`flex h-[26px] items-center gap-[4px] rounded-full px-[10px] text-[12px] font-[550] transition-colors ${
+          view === 'list' ? 'bg-green text-white shadow-2xs' : 'text-muted hover:text-ink'
         }`}
       >
         <List aria-hidden="true" className="w-[13px]" />
@@ -1025,7 +1042,7 @@ function CollapsedRail({
   return (
     <div
       id={id}
-      className="flex w-[44px] shrink-0 flex-col items-center gap-[10px] border-r border-line bg-white py-[12px]"
+      className="flex w-[44px] shrink-0 flex-col items-center gap-[10px] border-r border-black/[0.06] bg-white/90 py-[12px] backdrop-blur"
     >
       <button
         type="button"
@@ -1033,7 +1050,7 @@ function CollapsedRail({
         title={`展开${label}`}
         aria-label={`展开${label}`}
         onClick={onExpand}
-        className="grid h-[30px] w-[30px] place-items-center rounded-[5px] border border-line text-muted hover:border-green hover:text-green transition-colors"
+        className="grid h-[30px] w-[30px] place-items-center rounded-full border border-black/[0.08] bg-white text-muted shadow-2xs transition-colors hover:border-green hover:text-green"
       >
         {icon}
       </button>

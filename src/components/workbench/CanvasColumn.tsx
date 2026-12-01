@@ -221,7 +221,7 @@ export default function CanvasColumn({
       <CanvasZoomControls zoom={zoom} onZoom={updateZoom} />
       <div
         id="workbench-canvas"
-        className="relative min-h-0 flex-1 overflow-x-auto overflow-y-hidden bg-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-green"
+        className="relative min-h-0 flex-1 overflow-x-auto overflow-y-hidden bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-green"
         role="region"
         aria-label="横向行程画布"
         aria-describedby="workbench-canvas-zoom-help"
@@ -253,7 +253,7 @@ export default function CanvasColumn({
         {syncing && (
           <div
             data-canvas-syncing
-            className="pointer-events-none absolute right-[14px] top-[10px] z-[20] inline-flex items-center gap-[5px] rounded-[5px] border border-line bg-white/95 px-[8px] py-[4px] text-[11px] text-muted shadow-sm"
+            className="lj-float-pill pointer-events-none absolute right-[16px] top-[10px] z-[20] inline-flex items-center gap-[5px] rounded-full px-[10px] py-[5px] text-[11px] text-muted"
             aria-live="polite"
           >
             <span
@@ -265,13 +265,13 @@ export default function CanvasColumn({
         )}
         {/* Zoom participates in layout, so the scroller and native drag hit targets agree. */}
         <div
-          className="flex h-full items-stretch gap-[16px] px-[16px] py-[16px]"
+          className="flex h-full items-stretch gap-[16px] px-[16px] pb-[16px] pt-[8px]"
           style={{ zoom: zoom / 100 }}
         >
           {days.length === 0 && (
             <p
               id="workbench-canvas-empty"
-              className="self-center border border-dashed border-line rounded-[8px] px-[28px] py-[36px] text-[13px] text-muted"
+              className="self-center rounded-[18px] border border-dashed border-line bg-white/85 px-[32px] py-[40px] text-[13px] text-muted shadow-sm"
             >
               这份行程还没有安排 —— 等旅记帮你规划，或稍后再来看看。
             </p>
@@ -312,7 +312,7 @@ export default function CanvasColumn({
               type="button"
               data-action="add-day"
               onClick={onAddDay}
-              className="flex h-[40px] shrink-0 items-center gap-[6px] self-start rounded-[6px] border border-dashed border-line bg-white px-[14px] text-[13px] text-muted hover:border-green hover:text-green transition-colors"
+              className="flex h-[40px] shrink-0 items-center gap-[6px] self-start rounded-full border border-dashed border-black/[0.14] bg-white/85 px-[16px] text-[13px] font-medium text-muted shadow-[0_2px_8px_rgba(0,0,0,0.04)] hover:border-green hover:bg-green-soft/40 hover:text-green transition-colors"
             >
               + 添加天
             </button>
@@ -340,17 +340,17 @@ function CanvasZoomControls({
   onZoom: (action: ZoomAction) => void
 }) {
   const buttonClass =
-    'grid min-h-7 place-items-center rounded-[4px] px-1 text-ink hover:bg-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-green aria-disabled:opacity-50 aria-disabled:hover:bg-transparent pointer-coarse:min-h-11'
-  const stepButtonClass = `${buttonClass} min-w-8 pointer-coarse:min-w-11`
+    'grid min-h-7 place-items-center rounded-full px-1.5 text-ink hover:bg-paper focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-green aria-disabled:opacity-50 aria-disabled:hover:bg-transparent pointer-coarse:min-h-11'
+  const stepButtonClass = `${buttonClass} min-w-7 pointer-coarse:min-w-11`
   return (
-    <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-2 border-b border-line bg-white px-2 py-1">
-      <span className="text-[12px] text-muted" id="workbench-canvas-zoom-label">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-2 px-4 pt-2 pb-1">
+      <span className="text-[11px] text-muted" id="workbench-canvas-zoom-label">
         画布缩放
       </span>
       <div
         role="group"
         aria-labelledby="workbench-canvas-zoom-label"
-        className="flex items-center rounded-[6px] border border-line p-[2px] text-[12px]"
+        className="lj-float-pill flex items-center rounded-full p-[2px] text-[12px]"
       >
         <button
           type="button"
@@ -489,21 +489,21 @@ function DayColumn({
   return (
     <section
       data-canvas-day={day.id}
-      className="flex w-[292px] shrink-0 flex-col rounded-[8px] border border-line bg-white"
+      className="flex w-[292px] shrink-0 flex-col rounded-[16px] border border-black/[0.05] bg-white/80 shadow-[0_2px_12px_rgba(0,0,0,0.03)] backdrop-blur-sm"
     >
-      <header className="shrink-0 border-b border-line px-[14px] py-[12px]">
+      <header className="shrink-0 border-b border-black/[0.05] px-[14px] pt-[14px] pb-[10px]">
         <div className="flex items-center gap-[8px]">
-          {/* Day badge: solid accent block with white text (PRD §4.2「天签按日着色」). */}
+          {/* Day badge: solid accent pill with white text (PRD §4.2「天签按日着色」). */}
           <span
             data-day-badge
             data-day-id={day.id}
-            className="inline-flex items-center gap-[6px] rounded-[5px] px-[8px] py-[3px] text-[12px] font-[600] leading-none text-white"
+            className="inline-flex items-center gap-[6px] rounded-full px-[10px] py-[4px] text-[12px] font-[600] leading-none text-white shadow-xs"
             style={{ backgroundColor: accent }}
           >
             {dateLabel}
             <span className="text-[11px] font-[500] opacity-90">{weekdayLabel(day.date)}</span>
           </span>
-          <span className="ml-auto text-[11px] text-muted">D{day.index + 1}</span>
+          <span className="ml-auto text-[11px] font-medium text-muted">D{day.index + 1}</span>
           {onOptimizeDay && (
             <button
               type="button"
@@ -512,7 +512,7 @@ function DayColumn({
               title={`优化 ${dateLabel}`}
               aria-label={`优化 ${dateLabel}`}
               onClick={() => onOptimizeDay(day)}
-              className="grid h-[22px] w-[22px] place-items-center rounded-[4px] text-muted hover:text-green transition-colors"
+              className="grid h-[24px] w-[24px] place-items-center rounded-full text-muted hover:bg-green-soft hover:text-green transition-colors"
             >
               <WandSparkles aria-hidden="true" className="w-[13px]" />
             </button>
@@ -525,7 +525,7 @@ function DayColumn({
               title={`删除 ${dateLabel}`}
               aria-label={`删除天 ${dateLabel}`}
               onClick={() => onDeleteDay(day)}
-              className="grid h-[22px] w-[22px] place-items-center rounded-[4px] text-muted hover:text-[#b75342] transition-colors"
+              className="grid h-[24px] w-[24px] place-items-center rounded-full text-muted hover:bg-[#fff5f2] hover:text-[#b75342] transition-colors"
             >
               <Trash2 aria-hidden="true" className="w-[13px]" />
             </button>
@@ -591,7 +591,7 @@ function DayColumn({
             data-action="add-card"
             data-day-id={day.id}
             onClick={() => onAddCard(day.id)}
-            className="flex h-[34px] shrink-0 items-center justify-center gap-[6px] rounded-[6px] border border-dashed border-line text-[12px] text-muted hover:border-green hover:text-green transition-colors"
+            className="flex h-[36px] shrink-0 items-center justify-center gap-[6px] rounded-[12px] border border-dashed border-black/[0.12] bg-white/60 text-[12px] font-medium text-muted hover:border-green hover:bg-green-soft/40 hover:text-green transition-colors"
           >
             <Plus aria-hidden="true" className="w-[13px]" />
             添加卡片
@@ -696,12 +696,16 @@ export function CanvasCard({
       onDragEnd={onDragEnd}
       onDragOver={onDragOver}
       onDrop={onDrop}
-      style={highlighted ? { boxShadow: `0 0 0 2px ${accent}` } : undefined}
-      className={`relative overflow-hidden rounded-[6px] border border-line border-l-[3px] bg-white shadow-sm ${visual.bar} ${
+      style={
+        highlighted
+          ? { boxShadow: `0 0 0 2px ${accent}, 0 6px 16px rgba(0, 0, 0, 0.08)` }
+          : undefined
+      }
+      className={`lj-wb-card relative overflow-hidden border-l-[3px] ${visual.bar} ${
         isPlainText ? 'border-dashed' : ''
       } ${onClick ? 'cursor-pointer' : ''} ${dragging ? 'opacity-50' : ''}`}
     >
-      <div className="flex items-center gap-[8px] px-[10px] pt-[8px]">
+      <div className="flex items-center gap-[8px] px-[12px] pt-[10px]">
         <span
           aria-hidden="true"
           className="grid h-[18px] w-[18px] place-items-center rounded-full text-[10px] font-[600] text-white"
@@ -711,7 +715,7 @@ export function CanvasCard({
         </span>
         <span
           data-card-type-badge={item.type}
-          className={`inline-flex items-center gap-[3px] rounded-[4px] px-[6px] py-[1px] text-[10px] text-white ${visual.badge}`}
+          className={`inline-flex items-center gap-[3px] rounded-full px-[7px] py-[2px] text-[10px] font-medium text-white ${visual.badge}`}
         >
           <TypeIcon aria-hidden="true" className="h-[10px] w-[10px]" />
           {CARD_TYPE_LABEL[item.type]}
@@ -909,10 +913,10 @@ function LegChip({ leg }: { leg: WorkbenchLeg | null }) {
               ? '直线估算，路线服务返回后会更新'
               : '高德驾车路线'
       }
-      className={`flex items-center gap-[6px] rounded-[999px] border px-[10px] py-[3px] text-[11px] ${
+      className={`flex items-center gap-[6px] rounded-full border px-[10px] py-[3px] text-[11px] shadow-[0_1px_4px_rgba(0,0,0,0.04)] ${
         longDrive
-          ? 'border-[#b75342]/50 bg-[#fff5f2] text-[#b75342]'
-          : 'border-line bg-paper text-muted'
+          ? 'border-[#b75342]/45 bg-[#fff5f2] text-[#b75342]'
+          : 'border-black/[0.06] bg-white/90 text-muted'
       }`}
     >
       <Car aria-hidden="true" className="w-[12px]" />
