@@ -11,6 +11,7 @@ import type { TripInsertRow, TripRow, TripStoreDriver } from './types.js'
 
 export class MemoryTripStoreDriver implements TripStoreDriver {
   readonly rows = new Map<string, TripRow>()
+  readonly bookmarks = new Set<string>()
   /** When set, the next write operation throws with this error (then clears). */
   nextWriteError: Error | null = null
 
@@ -22,12 +23,21 @@ export class MemoryTripStoreDriver implements TripStoreDriver {
     }
   }
 
+  private withComputedFields(row: TripRow): TripRow {
+    const id = typeof row.id === 'string' ? row.id : ''
+    return {
+      ...row,
+      ...(id && this.bookmarks.has(id) ? { is_bookmarked: 1 } : {}),
+    }
+  }
+
   async listTripRows(): Promise<TripRow[]> {
-    return [...this.rows.values()]
+    return [...this.rows.values()].map((row) => this.withComputedFields(row))
   }
 
   async getTripRow(id: string): Promise<TripRow | null> {
-    return this.rows.get(id) ?? null
+    const row = this.rows.get(id)
+    return row ? this.withComputedFields(row) : null
   }
 
   async insertTripRow(row: TripInsertRow): Promise<void> {
@@ -43,6 +53,7 @@ export class MemoryTripStoreDriver implements TripStoreDriver {
       endDate: string
       updatedAt: string
       planningContext: string | null
+      coverImage?: string | null
     },
   ): Promise<boolean> {
     this.failNextWrite()
@@ -55,6 +66,7 @@ export class MemoryTripStoreDriver implements TripStoreDriver {
       end_date: patch.endDate,
       updated_at: patch.updatedAt,
       planning_context: patch.planningContext,
+      ...(patch.coverImage !== undefined ? { cover_image: patch.coverImage } : {}),
     })
     return true
   }
@@ -67,8 +79,38 @@ export class MemoryTripStoreDriver implements TripStoreDriver {
     return true
   }
 
+  async setTripBookmarked(id: string, isBookmarked: boolean): Promise<boolean> {
+    this.failNextWrite()
+    if (!this.rows.has(id)) return false
+    if (isBookmarked) this.bookmarks.add(id)
+    else this.bookmarks.delete(id)
+    return true
+  }
+
+  async duplicateTripRow(
+    sourceId: string,
+    newId: string,
+    title: string,
+    now: string,
+  ): Promise<TripRow | null> {
+    this.failNextWrite()
+    const source = this.rows.get(sourceId)
+    if (!source) return null
+    const copy: TripRow = {
+      ...source,
+      id: newId,
+      title,
+      is_pinned: 0,
+      created_at: now,
+      updated_at: now,
+    }
+    this.rows.set(newId, copy)
+    return this.withComputedFields(copy)
+  }
+
   async deleteTripRow(id: string): Promise<boolean> {
     this.failNextWrite()
+    this.bookmarks.delete(id)
     return this.rows.delete(id)
   }
 }

@@ -66,6 +66,8 @@ export const TripSummarySchema = z.object({
   planningContext: TripPlanningContextSchema.optional(),
   coverImage: z.string().optional(),
   isPinned: z.boolean().optional(),
+  isBookmarked: z.boolean().optional(),
+  placesCount: z.number().int().nonnegative().optional(),
   // Read existing labels without defining a lifecycle or inferring it from dates.
   status: z.string().optional(),
 })

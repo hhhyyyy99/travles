@@ -131,6 +131,14 @@ export class TripRepository {
     const dateError = keepDatePending ? null : validateDateRange(nextStart, nextEnd)
     if (dateError) return { ok: false, error: dateError, code: 'invalid' }
 
+    let nextCoverImage: string | null | undefined = undefined
+    if (patch.coverImage !== undefined) {
+      const coverError = validateCoverImage(patch.coverImage)
+      if (coverError) return { ok: false, error: coverError, code: 'invalid' }
+      const trimmedCover = (patch.coverImage as string).trim()
+      nextCoverImage = trimmedCover.length > 0 ? trimmedCover : null
+    }
+
     const updatedAt = new Date().toISOString()
     const nextPlanningContext = existing.planningContext
       ? isValidDateString(nextStart) && isValidDateString(nextEnd)
@@ -148,6 +156,7 @@ export class TripRepository {
         endDate: nextEnd as string,
         updatedAt,
         planningContext: nextPlanningContext ? JSON.stringify(nextPlanningContext) : null,
+        ...(nextCoverImage !== undefined ? { coverImage: nextCoverImage } : {}),
       })
       if (!updated) return { ok: false, error: '行程不存在', code: 'not_found' }
     } catch {
@@ -163,6 +172,7 @@ export class TripRepository {
       end_date: nextEnd,
       updated_at: updatedAt,
       planning_context: nextPlanningContext ? JSON.stringify(nextPlanningContext) : null,
+      ...(nextCoverImage !== undefined ? { cover_image: nextCoverImage } : {}),
     })
     return trip === null ? { ok: false, error: '保存失败', code: 'storage' } : { ok: true, trip }
   }
@@ -176,6 +186,47 @@ export class TripRepository {
     } catch {
       return { ok: false, error: '保存置顶状态失败', code: 'storage' }
     }
+  }
+
+  /** Bookmark/unbookmark without touching itinerary content or updatedAt. */
+  async setBookmarked(id: string, isBookmarked: boolean): Promise<TripMutationResult> {
+    try {
+      const updated = await this.driver.setTripBookmarked(id, isBookmarked)
+      if (!updated) return { ok: false, error: '行程不存在', code: 'not_found' }
+      return { ok: true }
+    } catch {
+      return { ok: false, error: '保存收藏状态失败', code: 'storage' }
+    }
+  }
+
+  /** Atomically duplicate a trip and all child entities under a fresh UUID. */
+  async duplicate(id: string): Promise<TripWriteResult> {
+    let current: TripRow | null
+    try {
+      current = await this.driver.getTripRow(id)
+    } catch {
+      return { ok: false, error: '复制失败', code: 'storage' }
+    }
+    if (current === null) return { ok: false, error: '行程不存在', code: 'not_found' }
+    const existing = mapRowToSummary(current)
+    if (existing === null) return { ok: false, error: '行程不存在', code: 'not_found' }
+
+    const suffix = '（副本）'
+    const base = existing.title || '未命名行程'
+    const maxBaseLength = 100 - suffix.length
+    const nextTitle = `${base.length > maxBaseLength ? base.slice(0, maxBaseLength) : base}${suffix}`
+    const newId = randomUUID()
+    const now = new Date().toISOString()
+
+    let createdRow: TripRow | null
+    try {
+      createdRow = await this.driver.duplicateTripRow(id, newId, nextTitle, now)
+    } catch {
+      return { ok: false, error: '复制失败', code: 'storage' }
+    }
+    if (createdRow === null) return { ok: false, error: '行程不存在', code: 'not_found' }
+    const trip = mapRowToSummary(createdRow)
+    return trip === null ? { ok: false, error: '复制失败', code: 'storage' } : { ok: true, trip }
   }
 
   /** Delete; child tables (days/items/…) cascade via FK. */
@@ -212,6 +263,12 @@ export function mapRowToSummary(row: TripRow): TripSummary | null {
           (context?.dateStatus === 'unspecified' || context?.dateStatus === 'tentative')
         ? context.durationDays
         : undefined
+  const placesCount =
+    typeof row?.places_count === 'number' &&
+    Number.isSafeInteger(row.places_count) &&
+    row.places_count > 0
+      ? row.places_count
+      : undefined
   return {
     id,
     title: asText(row?.title),
@@ -223,6 +280,8 @@ export function mapRowToSummary(row: TripRow): TripSummary | null {
     updatedAt: asTimestamp(row?.updated_at),
     ...(typeof row.cover_image === 'string' ? { coverImage: row.cover_image } : {}),
     ...(row.is_pinned === 0 || row.is_pinned === 1 ? { isPinned: row.is_pinned === 1 } : {}),
+    ...(row.is_bookmarked === 1 || row.is_bookmarked === true ? { isBookmarked: true } : {}),
+    ...(placesCount !== undefined ? { placesCount } : {}),
     ...(typeof row.status === 'string' ? { status: row.status } : {}),
     ...(context
       ? {
@@ -277,6 +336,12 @@ function mapPlanningContext(value: unknown): TripPlanningContext | null {
 function validateTitle(title: unknown): string | null {
   if (typeof title !== 'string' || title.trim().length === 0) return '行程标题不能为空'
   if (title.trim().length > 100) return '行程标题过长（最多 100 字）'
+  return null
+}
+
+function validateCoverImage(coverImage: unknown): string | null {
+  if (typeof coverImage !== 'string') return '封面地址无效'
+  if (coverImage.trim().length > 500) return '封面地址过长（最多 500 字）'
   return null
 }
 
