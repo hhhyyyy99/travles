@@ -157,6 +157,10 @@ export const SCHEMA_STATEMENTS: string[] = [
     created_at TEXT NOT NULL,
     consumed_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS trip_bookmarks (
+    trip_id TEXT PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_days_trip ON days(trip_id)`,
   `CREATE INDEX IF NOT EXISTS idx_items_trip ON items(trip_id)`,
   `CREATE INDEX IF NOT EXISTS idx_items_day ON items(day_id)`,

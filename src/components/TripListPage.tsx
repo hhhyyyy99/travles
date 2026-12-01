@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
+  Bookmark,
   CalendarDays,
+  Copy,
+  Image,
   MapPin,
   Pencil,
   Pin,
   PinOff,
   Plus,
   Settings,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
@@ -15,20 +19,32 @@ import {
   createTrip,
   createTripFromSentence,
   deleteTrip,
+  deriveTripDisplayStatus,
+  duplicateTrip,
   fetchTrips,
   formatDuration,
   formatTripSchedule,
   previewDaysNights,
   renameTrip,
+  setTripBookmarked,
   setTripPinned,
+  updateTripCover,
   type ApiResult,
   type TripFormInput,
   type TripIntakeInput,
   type TripSummary,
 } from '../domain/tripList'
+import { resolveTripCover, TRIP_COVER_PRESETS } from '../domain/tripCovers'
 import { migrateLegacyDataToServer } from '../domain/migration'
 import GuideImportPanel from './GuideImportPanel'
 import type { TripCreationSession } from '../domain/guideParsing'
+
+const AI_QUICK_TAGS: readonly { label: string; prompt: string }[] = [
+  { label: '成都5天美食慢节奏', prompt: '成都5天美食慢节奏' },
+  { label: '川西自驾7天', prompt: '川西自驾7天' },
+  { label: '云南大理丽江环线', prompt: '云南大理丽江环线 6 天，轻松慢游' },
+  { label: '呼伦贝尔7天草原自驾', prompt: '我想去呼伦贝尔 7 天，慢节奏，自驾' },
+]
 
 const editTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium',
@@ -54,11 +70,10 @@ function TripLastEdited({ updatedAt }: { updatedAt: string }) {
 }
 
 /**
- * 行程列表页 (ticket 02) — default view of the app shell. Create / rename /
- * delete through the server API; every row shows the title plus the
- * "10.02至10.08 7天6晚" date-range badge. Ticket 04: clicking a row opens the
- * workbench for that trip (`onOpenTrip`); the built-in Hailar guide stays
- * reachable via the header button.
+ * 行程列表页 (ticket 02 / refactored in ticket #6) — default view of the app
+ * shell. Supports dual creation modes (AI one-sentence intake + quick tags,
+ * guide import, and inline manual date-range creation), "我的计划" / "我的收藏"
+ * tabs, Trip Covers with preset picker, duplication, pinning, and renaming.
  */
 export default function TripListPage({
   onOpenGuide,
@@ -75,6 +90,7 @@ export default function TripListPage({
 }) {
   const localSession = useRef<TripCreationSession>({ mode: 'ai', guide: null })
   const savedCreation = creationSession ?? localSession
+  const intakeInputRef = useRef<HTMLTextAreaElement | null>(null)
   const [trips, setTrips] = useState<TripSummary[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [form, setForm] = useState<TripFormInput>({ title: '', startDate: '', endDate: '' })
@@ -84,6 +100,7 @@ export default function TripListPage({
   const [editTitle, setEditTitle] = useState('')
   const [actionError, setActionError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<TripSummary | null>(null)
+  const [coverPicking, setCoverPicking] = useState<TripSummary | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [migrationNote, setMigrationNote] = useState<string | null>(null)
   const [intake, setIntake] = useState<TripIntakeInput>({ sentence: '' })
@@ -91,6 +108,7 @@ export default function TripListPage({
   const [intakeSubmitting, setIntakeSubmitting] = useState(false)
   const [creationMode, setCreationMode] = useState<'ai' | 'guide'>(savedCreation.current.mode)
   const [guideBusy, setGuideBusy] = useState(false)
+  const [activeTab, setActiveTab] = useState<'all' | 'bookmarked'>('all')
 
   const reload = useCallback(async () => {
     setLoadError(null)
@@ -102,6 +120,18 @@ export default function TripListPage({
   useEffect(() => {
     void reload()
   }, [reload])
+
+  useEffect(() => {
+    if (!coverPicking && !deleting) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setCoverPicking(null)
+        setDeleting(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [coverPicking, deleting])
 
   // Ticket 03: a browser with legacy guide data (checklist + accommodation in
   // localStorage) migrates it into the built-in trip on first entry. The
@@ -118,6 +148,18 @@ export default function TripListPage({
       cancelled = true
     }
   }, [])
+
+  const handleQuickTag = (prompt: string) => {
+    setIntakeError(null)
+    setIntake((prev) => {
+      const current = prev.sentence.trim()
+      if (current === '' || AI_QUICK_TAGS.some((item) => item.prompt === prev.sentence)) {
+        return { sentence: prompt }
+      }
+      return prev
+    })
+    intakeInputRef.current?.focus()
+  }
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -194,6 +236,55 @@ export default function TripListPage({
     )
   }
 
+  const handleBookmark = async (trip: TripSummary) => {
+    if (busyId) return
+    setActionError(null)
+    setBusyId(trip.id)
+    const nextBookmarked = trip.isBookmarked !== true
+    const result = await setTripBookmarked(trip.id, nextBookmarked)
+    setBusyId(null)
+    if (!result.ok) {
+      setActionError(result.error)
+      return
+    }
+    setTrips((prev) =>
+      (prev ?? []).map((item) => {
+        if (item.id !== trip.id) return item
+        if (nextBookmarked) return { ...item, isBookmarked: true }
+        const rest = { ...item }
+        delete rest.isBookmarked
+        return rest
+      }),
+    )
+  }
+
+  const handleDuplicate = async (trip: TripSummary) => {
+    if (busyId) return
+    setActionError(null)
+    setBusyId(trip.id)
+    const result = await duplicateTrip(trip.id)
+    setBusyId(null)
+    if (!result.ok) {
+      setActionError(result.error)
+      return
+    }
+    setTrips((prev) => [...(prev ?? []), result.data])
+  }
+
+  const handleCoverSelect = async (trip: TripSummary, coverImage: string) => {
+    if (busyId) return
+    setActionError(null)
+    setBusyId(trip.id)
+    const result = await updateTripCover(trip.id, coverImage)
+    setBusyId(null)
+    setCoverPicking(null)
+    if (!result.ok) {
+      setActionError(result.error)
+      return
+    }
+    setTrips((prev) => (prev ?? []).map((item) => (item.id === trip.id ? result.data : item)))
+  }
+
   const handleDeleteConfirm = async () => {
     const trip = deleting
     if (!trip || busyId) return
@@ -214,6 +305,11 @@ export default function TripListPage({
   const orderedTrips = [...(trips ?? [])].sort(
     (a, b) => Number(b.isPinned === true) - Number(a.isPinned === true),
   )
+  const bookmarkedCount = orderedTrips.filter((trip) => trip.isBookmarked === true).length
+  const visibleTrips =
+    activeTab === 'bookmarked'
+      ? orderedTrips.filter((trip) => trip.isBookmarked === true)
+      : orderedTrips
 
   return (
     <div className="min-h-screen bg-paper text-ink">
@@ -304,6 +400,7 @@ export default function TripListPage({
               <label className="block text-[12px] text-muted">
                 一句话开始规划
                 <textarea
+                  ref={intakeInputRef}
                   id="trip-intake-input"
                   value={intake.sentence}
                   maxLength={500}
@@ -313,7 +410,35 @@ export default function TripListPage({
                   className="mt-[6px] min-h-[42px] w-full resize-y rounded-[5px] border border-line bg-white px-[12px] py-[9px] text-[14px] text-ink focus:outline-none focus:border-green"
                 />
               </label>
-              <div className="mt-[9px] flex items-center gap-[10px]">
+              <div
+                className="mt-[10px] flex flex-wrap items-center gap-[8px]"
+                aria-label="快捷灵感标签"
+              >
+                <span className="inline-flex items-center gap-[4px] text-[11px] text-muted">
+                  <Sparkles aria-hidden="true" className="w-[12px] text-green" />
+                  灵感试试：
+                </span>
+                {AI_QUICK_TAGS.map((tag) => {
+                  const selected = intake.sentence === tag.prompt
+                  return (
+                    <button
+                      key={tag.label}
+                      type="button"
+                      data-quick-tag={tag.label}
+                      aria-pressed={selected}
+                      onClick={() => handleQuickTag(tag.prompt)}
+                      className={`rounded-[999px] border px-[11px] py-[4px] text-[12px] transition-colors ${
+                        selected
+                          ? 'border-green bg-green/10 text-green font-[550]'
+                          : 'border-line bg-white text-muted hover:border-green hover:text-green'
+                      }`}
+                    >
+                      {tag.label}
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="mt-[12px] flex flex-wrap items-center gap-[10px]">
                 <button
                   id="trip-intake-submit"
                   type="submit"
@@ -322,6 +447,19 @@ export default function TripListPage({
                 >
                   {intakeSubmitting ? '准备中…' : '开始规划'}
                 </button>
+                {intake.sentence.trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIntake({ sentence: '' })
+                      setIntakeError(null)
+                      intakeInputRef.current?.focus()
+                    }}
+                    className="h-[36px] rounded-[5px] border border-line bg-white px-[12px] text-[12px] text-muted hover:border-green hover:text-green"
+                  >
+                    清空
+                  </button>
+                )}
                 {intakeError && (
                   <span id="trip-intake-error" className="text-[12px] text-red">
                     {intakeError}
@@ -350,7 +488,7 @@ export default function TripListPage({
         <form
           id="trip-create-form"
           onSubmit={handleCreate}
-          className="border border-line rounded-[8px] bg-white p-[22px] mb-[34px] max-sm:p-[16px]"
+          className="border border-line rounded-[8px] bg-white p-[22px] mb-[30px] max-sm:p-[16px]"
         >
           <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-[14px] items-end max-[860px]:grid-cols-2 max-[480px]:grid-cols-1">
             <label className="block text-[12px] text-muted">
@@ -407,6 +545,47 @@ export default function TripListPage({
           </div>
         </form>
 
+        {/* 计划 / 收藏 Tab */}
+        <div className="mb-[18px] flex flex-wrap items-center justify-between gap-[12px] border-b border-line pb-[12px]">
+          <div role="tablist" aria-label="行程列表视图" className="flex items-center gap-[8px]">
+            <button
+              id="trip-tab-all"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'all'}
+              onClick={() => setActiveTab('all')}
+              className={`min-h-[36px] rounded-[6px] px-[14px] text-[13px] font-[550] transition-colors ${
+                activeTab === 'all'
+                  ? 'bg-green text-white'
+                  : 'border border-line bg-white text-muted hover:border-green hover:text-green'
+              }`}
+            >
+              我的计划
+            </button>
+            <button
+              id="trip-tab-bookmarked"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'bookmarked'}
+              onClick={() => setActiveTab('bookmarked')}
+              className={`min-h-[36px] rounded-[6px] px-[14px] text-[13px] font-[550] transition-colors ${
+                activeTab === 'bookmarked'
+                  ? 'bg-green text-white'
+                  : 'border border-line bg-white text-muted hover:border-green hover:text-green'
+              }`}
+            >
+              我的收藏
+            </button>
+          </div>
+          {trips !== null && (
+            <span className="text-[12px] text-muted">
+              {activeTab === 'bookmarked'
+                ? `已收藏 ${bookmarkedCount} 个行程`
+                : `共 ${trips.length} 个行程`}
+            </span>
+          )}
+        </div>
+
         {/* 列表 */}
         {loadError && (
           <div
@@ -433,7 +612,7 @@ export default function TripListPage({
           </div>
         )}
 
-        {trips !== null && trips.length === 0 && !loadError && (
+        {trips !== null && activeTab === 'all' && trips.length === 0 && !loadError && (
           <p
             id="trip-list-empty"
             className="text-muted text-[14px] py-[40px] text-center border border-dashed border-line rounded-[8px]"
@@ -442,115 +621,321 @@ export default function TripListPage({
           </p>
         )}
 
-        <ul id="trip-list" className="flex flex-col gap-[14px] pb-[60px]">
-          {orderedTrips.map((trip) => (
-            <li
-              key={trip.id}
-              data-trip-id={trip.id}
-              onClick={onOpenTrip ? () => onOpenTrip(trip.id) : undefined}
-              className={`border border-line rounded-[8px] bg-white px-[22px] py-[18px] flex items-center gap-[18px] max-sm:flex-wrap max-sm:px-[16px] max-sm:py-[14px] ${
-                onOpenTrip ? 'cursor-pointer hover:border-green transition-colors' : ''
-              }`}
+        {trips !== null &&
+          activeTab === 'bookmarked' &&
+          visibleTrips.length === 0 &&
+          !loadError && (
+            <p
+              id="trip-bookmarks-empty"
+              className="text-muted text-[14px] py-[40px] text-center border border-dashed border-line rounded-[8px]"
             >
-              {editingId === trip.id ? (
-                <form
-                  className="flex items-center gap-[10px] flex-1 min-w-0"
-                  onClick={(event) => event.stopPropagation()}
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    void handleRenameSubmit(trip)
-                  }}
+              还没有收藏的行程 —— 点击行程卡片上的收藏按钮即可添加。
+            </p>
+          )}
+
+        <ul
+          id="trip-list"
+          className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-[18px] pb-[60px]"
+        >
+          {visibleTrips.map((trip) => {
+            const cover = resolveTripCover(trip)
+            const displayStatus = deriveTripDisplayStatus(trip)
+            return (
+              <li
+                key={trip.id}
+                data-trip-id={trip.id}
+                onClick={onOpenTrip ? () => onOpenTrip(trip.id) : undefined}
+                className={`overflow-hidden border border-line rounded-[10px] bg-white flex flex-col ${
+                  onOpenTrip
+                    ? 'cursor-pointer hover:border-green hover:shadow-sm transition-all'
+                    : ''
+                }`}
+              >
+                <div
+                  data-trip-cover=""
+                  data-cover-id={cover.id}
+                  className="relative h-[138px] w-full overflow-hidden border-b border-line"
+                  style={{ background: cover.gradient }}
                 >
-                  <input
-                    id={`trip-rename-input-${trip.id}`}
-                    type="text"
-                    value={editTitle}
-                    maxLength={100}
-                    autoFocus
-                    onChange={(event) => setEditTitle(event.target.value)}
-                    className="flex-1 min-w-0 h-[36px] border border-line rounded-[5px] px-[10px] text-[14px] text-ink bg-paper focus:outline-none focus:border-green"
+                  <img
+                    src={cover.imageUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                    loading="lazy"
                   />
-                  <button
-                    type="submit"
-                    disabled={busyId !== null}
-                    className="h-[36px] px-[14px] rounded-[5px] bg-green text-white text-[12px] font-[550] disabled:opacity-50"
-                  >
-                    保存
-                  </button>
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[56px] bg-gradient-to-t from-ink/45 to-transparent" />
+                  <span className="absolute left-[12px] bottom-[10px] rounded-[999px] bg-paper/90 px-[9px] py-[2px] text-[11px] font-[550] text-ink backdrop-blur-[2px]">
+                    {cover.label}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setEditingId(null)}
-                    aria-label="取消重命名"
-                    className="h-[36px] px-[12px] border border-line rounded-[5px] text-[12px] text-muted"
-                  >
-                    取消
-                  </button>
-                </form>
-              ) : (
-                <>
-                  <div className="flex-1 min-w-0">
-                    <h2 className="text-[17px] font-[600] truncate">{trip.title}</h2>
-                    <div className="mt-[6px] flex flex-wrap items-center gap-2">
-                      <p className="trip-badge inline-flex items-center gap-[6px] text-[12px] text-green border border-line rounded-[999px] px-[10px] py-[3px] bg-paper">
-                        <CalendarDays aria-hidden="true" className="w-[13px]" />
-                        {formatTripSchedule(trip)}
-                      </p>
-                      {trip.isPinned && (
-                        <span className="rounded-full border border-green/35 bg-paper px-2 py-[3px] text-[12px] text-green">
-                          已置顶
-                        </span>
-                      )}
-                      <TripLastEdited updatedAt={trip.updatedAt} />
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    title={trip.isPinned ? '取消置顶' : '置顶'}
-                    aria-label={`${trip.isPinned ? '取消置顶' : '置顶'} ${trip.title}`}
-                    aria-disabled={busyId !== null}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      void handlePin(trip)
-                    }}
-                    className="grid size-[34px] shrink-0 place-items-center rounded-[5px] border border-line text-muted transition-colors hover:border-green hover:text-green aria-disabled:opacity-50 pointer-coarse:size-11"
-                  >
-                    {trip.isPinned ? (
-                      <PinOff aria-hidden="true" className="w-[14px]" />
-                    ) : (
-                      <Pin aria-hidden="true" className="w-[14px]" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    data-action="rename"
-                    aria-label={`重命名 ${trip.title}`}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      startRename(trip)
-                    }}
-                    className="grid h-[34px] w-[34px] place-items-center border border-line rounded-[5px] text-muted hover:text-green hover:border-green transition-colors"
-                  >
-                    <Pencil aria-hidden="true" className="w-[14px]" />
-                  </button>
-                  <button
-                    type="button"
-                    data-action="delete"
-                    aria-label={`删除 ${trip.title}`}
+                    data-action="change-cover"
+                    aria-label={`更换封面 ${trip.title}`}
+                    title="更换封面"
                     onClick={(event) => {
                       event.stopPropagation()
                       setActionError(null)
-                      setDeleting(trip)
+                      setCoverPicking(trip)
                     }}
-                    className="grid h-[34px] w-[34px] place-items-center border border-line rounded-[5px] text-muted hover:text-red hover:border-red transition-colors"
+                    className="absolute right-[10px] top-[10px] inline-flex items-center gap-[5px] rounded-[6px] border border-white/50 bg-ink/45 px-[9px] py-[4px] text-[11px] text-white backdrop-blur-[2px] transition-colors hover:bg-green"
                   >
-                    <Trash2 aria-hidden="true" className="w-[14px]" />
+                    <Image aria-hidden="true" className="w-[12px] h-[12px]" />
+                    更换封面
                   </button>
-                </>
-              )}
-            </li>
-          ))}
+                </div>
+
+                {editingId === trip.id ? (
+                  <form
+                    className="flex flex-1 flex-col justify-center gap-[10px] p-[18px]"
+                    onClick={(event) => event.stopPropagation()}
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void handleRenameSubmit(trip)
+                    }}
+                  >
+                    <input
+                      id={`trip-rename-input-${trip.id}`}
+                      type="text"
+                      value={editTitle}
+                      maxLength={100}
+                      autoFocus
+                      onChange={(event) => setEditTitle(event.target.value)}
+                      className="h-[38px] w-full border border-line rounded-[5px] px-[10px] text-[14px] text-ink bg-paper focus:outline-none focus:border-green"
+                    />
+                    <div className="flex items-center justify-end gap-[8px]">
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        aria-label="取消重命名"
+                        className="h-[34px] px-[12px] border border-line rounded-[5px] text-[12px] text-muted"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={busyId !== null}
+                        className="h-[34px] px-[14px] rounded-[5px] bg-green text-white text-[12px] font-[550] disabled:opacity-50"
+                      >
+                        保存
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <div className="flex-1 p-[18px] flex flex-col justify-between gap-[12px] min-w-0">
+                      <div className="min-w-0">
+                        <h2 className="text-[17px] font-[600] leading-[1.35] truncate">
+                          {trip.title}
+                        </h2>
+                        <div className="mt-[10px] flex flex-wrap items-center gap-[7px]">
+                          <p className="trip-badge inline-flex items-center gap-[6px] text-[12px] text-green border border-line rounded-[999px] px-[10px] py-[3px] bg-paper">
+                            <CalendarDays aria-hidden="true" className="w-[13px]" />
+                            {formatTripSchedule(trip)}
+                          </p>
+                          {displayStatus && (
+                            <span
+                              data-trip-status={displayStatus}
+                              className={`rounded-full border px-2 py-[3px] text-[12px] ${
+                                displayStatus === '进行中'
+                                  ? 'border-green/40 bg-green/10 text-green font-[550]'
+                                  : 'border-line bg-paper text-muted'
+                              }`}
+                            >
+                              {displayStatus}
+                            </span>
+                          )}
+                          {trip.placesCount !== undefined && trip.placesCount > 0 && (
+                            <span
+                              data-trip-places-count={trip.placesCount}
+                              className="inline-flex items-center gap-[4px] rounded-full border border-line bg-paper px-2 py-[3px] text-[12px] text-ink"
+                            >
+                              <MapPin aria-hidden="true" className="w-[12px] text-green" />
+                              {trip.placesCount} 个地点
+                            </span>
+                          )}
+                          {trip.isPinned && (
+                            <span className="rounded-full border border-green/35 bg-paper px-2 py-[3px] text-[12px] text-green">
+                              已置顶
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <TripLastEdited updatedAt={trip.updatedAt} />
+                    </div>
+
+                    <div className="border-t border-line/70 bg-paper/50 px-[16px] py-[10px] flex items-center justify-between gap-[8px]">
+                      <div className="flex items-center gap-[6px]">
+                        <button
+                          type="button"
+                          data-action="bookmark"
+                          title={trip.isBookmarked ? '取消收藏' : '收藏'}
+                          aria-label={`${trip.isBookmarked ? '取消收藏' : '收藏'} ${trip.title}`}
+                          aria-pressed={trip.isBookmarked === true}
+                          aria-disabled={busyId !== null}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            void handleBookmark(trip)
+                          }}
+                          className={`grid size-[32px] place-items-center rounded-[5px] border transition-colors aria-disabled:opacity-50 pointer-coarse:size-10 ${
+                            trip.isBookmarked
+                              ? 'border-green bg-green/10 text-green'
+                              : 'border-line bg-white text-muted hover:border-green hover:text-green'
+                          }`}
+                        >
+                          <Bookmark
+                            aria-hidden="true"
+                            className="w-[14px]"
+                            fill={trip.isBookmarked ? 'currentColor' : 'none'}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          title={trip.isPinned ? '取消置顶' : '置顶'}
+                          aria-label={`${trip.isPinned ? '取消置顶' : '置顶'} ${trip.title}`}
+                          aria-disabled={busyId !== null}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            void handlePin(trip)
+                          }}
+                          className={`grid size-[32px] place-items-center rounded-[5px] border transition-colors aria-disabled:opacity-50 pointer-coarse:size-10 ${
+                            trip.isPinned
+                              ? 'border-green bg-green/10 text-green'
+                              : 'border-line bg-white text-muted hover:border-green hover:text-green'
+                          }`}
+                        >
+                          {trip.isPinned ? (
+                            <PinOff aria-hidden="true" className="w-[14px]" />
+                          ) : (
+                            <Pin aria-hidden="true" className="w-[14px]" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          data-action="duplicate"
+                          title="复制行程"
+                          aria-label={`复制 ${trip.title}`}
+                          aria-disabled={busyId !== null}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            void handleDuplicate(trip)
+                          }}
+                          className="inline-flex h-[32px] items-center gap-[4px] rounded-[5px] border border-line bg-white px-[9px] text-[12px] text-muted transition-colors hover:border-green hover:text-green aria-disabled:opacity-50"
+                        >
+                          <Copy aria-hidden="true" className="w-[13px]" />
+                          复制
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-[6px]">
+                        <button
+                          type="button"
+                          data-action="rename"
+                          title="重命名"
+                          aria-label={`重命名 ${trip.title}`}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            startRename(trip)
+                          }}
+                          className="grid h-[32px] w-[32px] place-items-center border border-line bg-white rounded-[5px] text-muted hover:text-green hover:border-green transition-colors"
+                        >
+                          <Pencil aria-hidden="true" className="w-[14px]" />
+                        </button>
+                        <button
+                          type="button"
+                          data-action="delete"
+                          title="删除"
+                          aria-label={`删除 ${trip.title}`}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            setActionError(null)
+                            setDeleting(trip)
+                          }}
+                          className="grid h-[32px] w-[32px] place-items-center border border-line bg-white rounded-[5px] text-muted hover:text-red hover:border-red transition-colors"
+                        >
+                          <Trash2 aria-hidden="true" className="w-[14px]" />
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </li>
+            )
+          })}
         </ul>
       </main>
+
+      {/* 更换封面 */}
+      {coverPicking && (
+        <div
+          className="fixed inset-0 z-[70] grid place-items-center bg-ink/40 px-[16px]"
+          onClick={() => setCoverPicking(null)}
+        >
+          <div
+            id="trip-cover-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="trip-cover-title"
+            className="w-full max-w-[560px] bg-white border border-line rounded-[8px] p-[22px]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-[12px]">
+              <div>
+                <h3 id="trip-cover-title" className="text-[16px] font-[600]">
+                  更换封面 · {coverPicking.title}
+                </h3>
+                <p className="mt-[4px] text-[12px] text-muted">
+                  选择一套风景主题封面，或恢复根据目的地关键词自动匹配的默认封面。
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={() => setCoverPicking(null)}
+                className="text-muted"
+              >
+                <X aria-hidden="true" className="w-[16px]" />
+              </button>
+            </div>
+            <div className="mt-[16px] grid grid-cols-2 sm:grid-cols-4 gap-[10px]">
+              {TRIP_COVER_PRESETS.map((preset) => {
+                const active = coverPicking.coverImage === preset.id
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={busyId !== null}
+                    onClick={() => void handleCoverSelect(coverPicking, preset.id)}
+                    className={`overflow-hidden rounded-[6px] border text-left transition-colors ${
+                      active ? 'border-green ring-1 ring-green' : 'border-line hover:border-green'
+                    }`}
+                  >
+                    <img src={preset.imageUrl} alt="" className="h-[68px] w-full object-cover" />
+                    <span className="block px-[8px] py-[6px] text-[12px] font-[550] text-ink">
+                      {preset.label}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="mt-[18px] flex items-center justify-between gap-[10px]">
+              <button
+                type="button"
+                disabled={busyId !== null}
+                onClick={() => void handleCoverSelect(coverPicking, '')}
+                className="h-[34px] px-[12px] border border-line rounded-[5px] text-[12px] text-muted hover:border-green hover:text-green"
+              >
+                恢复自动匹配
+              </button>
+              <button
+                type="button"
+                onClick={() => setCoverPicking(null)}
+                className="h-[34px] px-[14px] border border-line rounded-[5px] text-[12px] text-muted"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 删除确认 —— 不允许静默丢数据 */}
       {deleting && (

@@ -25,6 +25,8 @@ export interface TripRow {
   planning_context?: unknown
   cover_image?: unknown
   is_pinned?: unknown
+  is_bookmarked?: unknown
+  places_count?: unknown
   status?: unknown
 }
 
@@ -42,6 +44,7 @@ export type TripUpdate = {
   title?: unknown
   startDate?: unknown
   endDate?: unknown
+  coverImage?: unknown
 }
 
 /** Machine-readable failure class the HTTP layer maps to status codes. */
@@ -64,10 +67,20 @@ export interface TripStoreDriver {
       endDate: string
       updatedAt: string
       planningContext: string | null
+      coverImage?: string | null
     },
   ): Promise<boolean>
   /** Returns false when the trip does not exist. */
   setTripPinned(id: string, isPinned: boolean): Promise<boolean>
+  /** Returns false when the trip does not exist. */
+  setTripBookmarked(id: string, isBookmarked: boolean): Promise<boolean>
+  /** Returns null when the source trip does not exist. */
+  duplicateTripRow(
+    sourceId: string,
+    newId: string,
+    title: string,
+    now: string,
+  ): Promise<TripRow | null>
   /** Returns false when the trip does not exist. */
   deleteTripRow(id: string): Promise<boolean>
 }

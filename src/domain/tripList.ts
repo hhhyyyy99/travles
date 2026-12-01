@@ -64,6 +64,15 @@ export async function renameTrip(
   return tripMutation(fetchLike, `/api/trips/${encodeURIComponent(id)}`, 'PATCH', { title })
 }
 
+/** PATCH /api/trips/:id — persist or reset (`''`) a trip's custom cover. */
+export async function updateTripCover(
+  id: string,
+  coverImage: string,
+  fetchLike: FetchLike = defaultFetch(),
+): Promise<ApiResult<TripSummary>> {
+  return tripMutation(fetchLike, `/api/trips/${encodeURIComponent(id)}`, 'PATCH', { coverImage })
+}
+
 export function setTripPinned(
   id: string,
   isPinned: boolean,
@@ -81,6 +90,44 @@ export function setTripPinned(
       if ((payload as { ok?: unknown } | null)?.ok !== true)
         throw new Error('missing pin confirmation')
       return null
+    },
+  )
+}
+
+export function setTripBookmarked(
+  id: string,
+  isBookmarked: boolean,
+  fetchLike: FetchLike = defaultFetch(),
+): Promise<ApiResult<null>> {
+  return requestJson(
+    fetchLike,
+    `/api/trips/${encodeURIComponent(id)}/bookmark`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ isBookmarked }),
+      headers: { 'content-type': 'application/json' },
+    },
+    (payload) => {
+      if ((payload as { ok?: unknown } | null)?.ok !== true)
+        throw new Error('missing bookmark confirmation')
+      return null
+    },
+  )
+}
+
+/** POST /api/trips/:id/duplicate — clone trip and child records under a fresh ID. */
+export async function duplicateTrip(
+  id: string,
+  fetchLike: FetchLike = defaultFetch(),
+): Promise<ApiResult<TripSummary>> {
+  return requestJson(
+    fetchLike,
+    `/api/trips/${encodeURIComponent(id)}/duplicate`,
+    { method: 'POST' },
+    (payload) => {
+      const trip = normalizeTrip((payload as { trip?: unknown } | null)?.trip)
+      if (trip === null) throw new Error('unparseable trip payload')
+      return trip
     },
   )
 }
@@ -159,6 +206,30 @@ export function formatTripSchedule(
     return duration ? `日期待定 · ${duration}` : '日期待定'
   }
   return [date, formatDuration(trip.days, trip.nights)].filter(Boolean).join(' ')
+}
+
+function formatLocalIsoDate(now: Date): string {
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+/**
+ * Derive a display-only status label without fabricating status in storage:
+ * explicit `trip.status` wins; otherwise valid date ranges yield `进行中` or `已结束`.
+ */
+export function deriveTripDisplayStatus(
+  trip: Pick<TripSummary, 'startDate' | 'endDate' | 'status'>,
+  today: string = formatLocalIsoDate(new Date()),
+): string | null {
+  if (typeof trip.status === 'string' && trip.status.trim().length > 0) {
+    return trip.status.trim()
+  }
+  if (previewDaysNights(trip.startDate, trip.endDate).days <= 0) return null
+  if (today >= trip.startDate && today <= trip.endDate) return '进行中'
+  if (trip.endDate < today) return '已结束'
+  return null
 }
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
@@ -270,6 +341,12 @@ export function normalizeTrip(value: unknown): TripSummary | null {
     updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : '',
     ...(typeof record.coverImage === 'string' ? { coverImage: record.coverImage } : {}),
     ...(typeof record.isPinned === 'boolean' ? { isPinned: record.isPinned } : {}),
+    ...(record.isBookmarked === true ? { isBookmarked: true } : {}),
+    ...(typeof record.placesCount === 'number' &&
+    Number.isSafeInteger(record.placesCount) &&
+    record.placesCount > 0
+      ? { placesCount: record.placesCount }
+      : {}),
     ...(typeof record.status === 'string' ? { status: record.status } : {}),
     // Read only explicit projections from the server; older responses stay as-is.
     ...(typeof record.destination === 'string' ? { destination: record.destination } : {}),

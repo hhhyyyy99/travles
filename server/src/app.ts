@@ -369,7 +369,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
     const body = await readJsonBody(c)
     if (body === null) return c.json({ error: '请求体必须是有效的 JSON' }, 400)
     const patch = readTripFields(body)
-    if (patch.title === undefined && patch.startDate === undefined && patch.endDate === undefined) {
+    if (
+      patch.title === undefined &&
+      patch.startDate === undefined &&
+      patch.endDate === undefined &&
+      patch.coverImage === undefined
+    ) {
       return c.json({ error: '没有可更新的字段' }, 400)
     }
     const result = await tripRepository.update(c.req.param('id'), patch)
@@ -384,6 +389,23 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
     const result = await tripRepository.setPinned(c.req.param('id'), body.isPinned)
     if (!result.ok) return tripError(c, result.error, result.code)
     return c.json({ ok: true })
+  })
+
+  app.put('/api/trips/:id/bookmark', async (c) => {
+    const body = await readJsonBody(c)
+    if (typeof body?.isBookmarked !== 'boolean') {
+      return c.json({ error: '收藏状态必须为布尔值' }, 400)
+    }
+    const result = await tripRepository.setBookmarked(c.req.param('id'), body.isBookmarked)
+    if (!result.ok) return tripError(c, result.error, result.code)
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/trips/:id/duplicate', async (c) => {
+    const result = await tripRepository.duplicate(c.req.param('id'))
+    if (!result.ok) return tripError(c, result.error, result.code)
+    notifyTrip(result.trip.id, 'trip', 'trip_created')
+    return c.json({ trip: result.trip }, 201)
   })
 
   app.delete('/api/trips/:id', async (c) => {
@@ -778,5 +800,6 @@ function readTripFields(body: Record<string, unknown>): TripUpdate {
   if ('title' in body) patch.title = body.title
   if ('startDate' in body) patch.startDate = body.startDate
   if ('endDate' in body) patch.endDate = body.endDate
+  if ('coverImage' in body) patch.coverImage = body.coverImage
   return patch
 }
