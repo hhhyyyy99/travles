@@ -1,4 +1,13 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+import { flushSync } from 'react-dom'
 import {
   crossDayTransfer,
   dayDateLabel,
@@ -12,16 +21,17 @@ import {
 } from '../../domain/workbench'
 import { fetchChecklist, fetchNotes, type ChecklistItem, type NoteItem } from '../../domain/tools'
 import { formatTripSchedule, type TripSummary } from '../../domain/tripList'
-import { fetchTripCanvas, type TripCanvasData } from '../../domain/workbench'
+import { fetchTripCanvas, type TripCanvasData } from '../../domain/workbenchApi'
 
 export type WorkbenchPrintSheetProps = {
   trip: TripSummary
   days: WorkbenchDay[]
   legs: WorkbenchLeg[]
+  onPrint: () => void
 }
 
 export type WorkbenchPrintSheetHandle = {
-  refresh: () => Promise<void>
+  printCurrentSnapshot: () => Promise<void>
 }
 
 type AuxiliaryState = {
@@ -35,7 +45,7 @@ type PrintSnapshot = Pick<TripCanvasData, 'trip' | 'days' | 'legs'>
 
 /** Current-trip print projection; no legacy guide or browser accommodation state is read here. */
 const WorkbenchPrintSheet = forwardRef<WorkbenchPrintSheetHandle, WorkbenchPrintSheetProps>(
-  function WorkbenchPrintSheet({ trip, days, legs }, ref) {
+  function WorkbenchPrintSheet({ trip, days, legs, onPrint }, ref) {
     const [snapshot, setSnapshot] = useState<PrintSnapshot>({ trip, days, legs })
     const [canvasFailed, setCanvasFailed] = useState(false)
     const [auxiliary, setAuxiliary] = useState<AuxiliaryState>({
@@ -44,46 +54,65 @@ const WorkbenchPrintSheet = forwardRef<WorkbenchPrintSheetHandle, WorkbenchPrint
       notesFailed: false,
       checklistFailed: false,
     })
-    const refreshSequence = useRef(0)
+    const scopeRef = useRef<{ tripId: string; sequence: number; printing: boolean } | null>(null)
+
+    useLayoutEffect(() => {
+      const scope = { tripId: trip.id, sequence: 0, printing: false }
+      scopeRef.current = scope
+      return () => {
+        if (scopeRef.current === scope) scopeRef.current = null
+      }
+    }, [trip.id])
 
     useEffect(() => {
       setSnapshot({ trip, days, legs })
       setCanvasFailed(false)
     }, [trip, days, legs])
 
-    const refresh = useCallback(async () => {
-      const sequence = ++refreshSequence.current
-      setAuxiliary((current) => ({
-        ...current,
-        notes: null,
-        checklist: null,
-        notesFailed: false,
-        checklistFailed: false,
-      }))
-      const [canvas, notes, checklist] = await Promise.all([
-        fetchTripCanvas(trip.id),
-        fetchNotes(trip.id),
-        fetchChecklist(trip.id),
-      ])
-      if (sequence !== refreshSequence.current) return
-      if (canvas.ok) {
-        setSnapshot(canvas.data)
-        setCanvasFailed(false)
-      } else {
-        setCanvasFailed(true)
-      }
-      setAuxiliary({
-        notes: notes.ok ? notes.data : null,
-        checklist: checklist.ok ? checklist.data : null,
-        notesFailed: !notes.ok,
-        checklistFailed: !checklist.ok,
-      })
-    }, [trip.id])
+    const loadSnapshot = useCallback(
+      async (printRequested: boolean) => {
+        const scope = scopeRef.current
+        if (scope?.tripId !== trip.id || scope.printing) return
+        if (printRequested) scope.printing = true
+        const sequence = ++scope.sequence
+        try {
+          const [canvas, notes, checklist] = await Promise.all([
+            fetchTripCanvas(trip.id),
+            fetchNotes(trip.id),
+            fetchChecklist(trip.id),
+          ])
+          if (scopeRef.current !== scope || sequence !== scope.sequence) return
 
-    useImperativeHandle(ref, () => ({ refresh }), [refresh])
+          const commitSnapshot = () => {
+            if (canvas.ok) setSnapshot(canvas.data)
+            setCanvasFailed(!canvas.ok)
+            setAuxiliary({
+              notes: notes.ok ? notes.data : null,
+              checklist: checklist.ok ? checklist.data : null,
+              notesFailed: !notes.ok,
+              checklistFailed: !checklist.ok,
+            })
+          }
+          if (printRequested) {
+            // window.print snapshots the DOM synchronously, not the next React render.
+            flushSync(commitSnapshot)
+            if (scopeRef.current === scope) onPrint()
+          } else {
+            commitSnapshot()
+          }
+        } finally {
+          if (printRequested) scope.printing = false
+        }
+      },
+      [onPrint, trip.id],
+    )
+
+    useImperativeHandle(ref, () => ({ printCurrentSnapshot: () => loadSnapshot(true) }), [
+      loadSnapshot,
+    ])
     useEffect(() => {
-      void refresh()
-    }, [refresh])
+      void loadSnapshot(false)
+    }, [loadSnapshot])
 
     const schedule = [...snapshot.days].sort(
       (a, b) => a.index - b.index || a.id.localeCompare(b.id),

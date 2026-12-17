@@ -11,7 +11,7 @@ import {
   refreshTripLegs,
   routeAmapLeg,
   RouteLookupCache,
-} from '../src/recommendations/route.js'
+} from '../src/recommendations/driving-routes.js'
 import type { RecommendationPoi, RouteLegResult } from '../src/recommendations/types.js'
 import { MemoryItemsAdminStoreDriver } from '../src/items-admin/driver-memory.js'
 import { createMastra } from '../src/mastra.js'

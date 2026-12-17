@@ -15,7 +15,7 @@ import {
   refreshTripLegs,
   parseAmapRoute,
   pendingRoute,
-} from '../server/src/recommendations/route.js'
+} from '../server/src/recommendations/driving-routes.js'
 import { applyTripPatch } from '../server/src/trip-patch/apply.js'
 import { createSqliteTripPatchStore } from '../server/src/trip-patch/store-sqlite.js'
 import { TripEventHub } from '../server/src/trip-events/hub.js'

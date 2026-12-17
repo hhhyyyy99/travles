@@ -19,7 +19,12 @@ const rec = {
   address: '额尔古纳沿线',
   images: [],
 }
-const stashItem = { id: 'stash-meadow', poi: rec, origin: 'recommend', addedAt: '2026-09-12T00:00:00.000Z' }
+const stashItem = {
+  id: 'stash-meadow',
+  poi: rec,
+  origin: 'recommend',
+  addedAt: '2026-09-12T00:00:00.000Z',
+}
 const trip = {
   id: TRIP_ID,
   title: '推荐测试行程',
@@ -40,7 +45,11 @@ const canvas = {
 }
 
 function json(route, status, body) {
-  return route.fulfill({ status, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
+  return route.fulfill({
+    status,
+    body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json' },
+  })
 }
 
 async function openRecommendations() {
@@ -53,10 +62,16 @@ async function openRecommendations() {
         const request = route.request()
         const url = new URL(request.url())
         const path = url.pathname
-        if (path.endsWith('/canvas')) return json(route, 200, { ...canvas, days: canvas.days.map((day) => ({ ...day, items: day.items.slice() })) })
+        if (path.endsWith('/canvas'))
+          return json(route, 200, {
+            ...canvas,
+            days: canvas.days.map((day) => ({ ...day, items: day.items.slice() })),
+          })
         if (path.endsWith('/messages')) return json(route, 200, { messages: [] })
-        if (path.endsWith('/recommendations/search')) return json(route, 200, { recommendations: [rec], pois: [rec] })
-        if (path.endsWith('/recommendations')) return json(route, 200, { recommendations: [rec], pois: [rec], stash, favorites })
+        if (path.endsWith('/recommendations/search'))
+          return json(route, 200, { recommendations: [rec], pois: [rec] })
+        if (path.endsWith('/recommendations'))
+          return json(route, 200, { recommendations: [rec], pois: [rec], stash, favorites })
         if (path.endsWith('/stash') && request.method() === 'POST') {
           stash = [stashItem]
           return json(route, 201, { item: stashItem })
@@ -66,7 +81,11 @@ async function openRecommendations() {
           return json(route, 200, { ok: true })
         }
         if (path.endsWith('/favorites') && request.method() === 'POST') {
-          const favorite = { id: 'favorite-meadow', poi: rec, createdAt: '2026-09-12T00:00:00.000Z' }
+          const favorite = {
+            id: 'favorite-meadow',
+            poi: rec,
+            createdAt: '2026-09-12T00:00:00.000Z',
+          }
           favorites = [favorite]
           return json(route, 201, { favorite })
         }
@@ -74,10 +93,44 @@ async function openRecommendations() {
           favorites = []
           return json(route, 200, { ok: true })
         }
+        const stashSchedule = /\/stash\/([^/]+)\/schedule$/.exec(path)
+        if (stashSchedule && request.method() === 'POST') {
+          const { dayId, index } = JSON.parse(request.postData() || '{}')
+          const stashId = decodeURIComponent(stashSchedule[1])
+          if (!canvas.days.some((day) => day.id === dayId))
+            return json(route, 404, { error: '日程不存在' })
+          const candidate = stash.find((item) => item.id === stashId)
+          if (!candidate) return json(route, 404, { error: '待计划项不存在' })
+          stash = stash.filter((item) => item.id !== stashId)
+          return json(route, 201, {
+            item: {
+              id: 'item-meadow',
+              dayId,
+              order: index ?? 0,
+              type: candidate.poi.type,
+              title: candidate.poi.name,
+              note: candidate.poi.address,
+              poi: candidate.poi,
+              images: candidate.poi.images,
+              pending: false,
+            },
+            legs: [],
+          })
+        }
         if (path.endsWith('/items') && request.method() === 'POST') {
           const body = JSON.parse(request.postData() || '{}')
           return json(route, 201, {
-            item: { id: 'item-meadow', dayId: body.dayId, order: 0, type: body.type || 'attraction', title: body.title, note: body.note || '', poi: body.poi, images: body.images || [], pending: false },
+            item: {
+              id: 'item-meadow',
+              dayId: body.dayId,
+              order: 0,
+              type: body.type || 'attraction',
+              title: body.title,
+              note: body.note || '',
+              poi: body.poi,
+              images: body.images || [],
+              pending: false,
+            },
             legs: [],
           })
         }
@@ -94,10 +147,19 @@ test('recommendations toggle renders markers, filters, and schedules a point int
     await page.locator('[data-action="map-recommend-toggle"]').click()
     await page.locator('[data-recommendation="poi-meadow"]').waitFor()
     assert.equal(await page.locator('[data-recommendation-marker="poi-meadow"]').count(), 1)
-    assert.match(await page.locator('[data-recommendation-type="attraction"]').textContent(), /游玩·1/)
+    assert.match(
+      await page.locator('[data-recommendation-type="attraction"]').textContent(),
+      /游玩·1/,
+    )
     await page.locator('[data-action="recommendation-schedule"]').click()
     await page.locator('[data-canvas-card="item-meadow"]').waitFor()
-    assert.equal(await page.locator('[data-canvas-card="item-meadow"]').textContent().then((text) => text.includes('沿途观景营地')), true)
+    assert.equal(
+      await page
+        .locator('[data-canvas-card="item-meadow"]')
+        .textContent()
+        .then((text) => text.includes('沿途观景营地')),
+      true,
+    )
   } finally {
     await close()
   }
@@ -108,11 +170,17 @@ test('stash panel exposes draggable items and favorite actions', async () => {
   try {
     await page.locator('[data-action="map-stash-toggle"]').click()
     await page.locator('[data-stash-item="stash-meadow"]').waitFor()
-    assert.equal(await page.locator('[data-stash-item="stash-meadow"]').getAttribute('draggable'), 'true')
+    assert.equal(
+      await page.locator('[data-stash-item="stash-meadow"]').getAttribute('draggable'),
+      'true',
+    )
     await page.locator('[data-action="map-recommend-toggle"]').click()
     await page.locator('[data-recommendation="poi-meadow"]').waitFor()
     await page.locator('[data-action="recommendation-favorite"]').click()
-    assert.equal(await page.locator('[data-action="recommendation-favorite"]').getAttribute('aria-pressed'), 'true')
+    assert.equal(
+      await page.locator('[data-action="recommendation-favorite"]').getAttribute('aria-pressed'),
+      'true',
+    )
   } finally {
     await close()
   }

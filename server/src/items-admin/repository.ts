@@ -24,6 +24,7 @@ import {
 } from '@hailar/domain'
 import { mapItemRow, mapLegRow } from '../days/repository.js'
 import type { CanvasItem, CanvasLeg, ItemImage, ItemRow, PoiRef } from '../days/types.js'
+import { mapStashRow } from '../recommendations/repository.js'
 import { recomputeTripLegs, type LegDayOrder } from './legs.js'
 import type {
   ItemDeleteResult,
@@ -150,6 +151,62 @@ export class ItemsAdminRepository {
    * `index` (default: end of the day) with a server-generated id.
    */
   async createItem(tripId: string, input: ItemCreateInput): Promise<ItemMutationResult> {
+    return this.createItemInLayout(tripId, input)
+  }
+
+  /** Consume the saved candidate on the same transaction as the manual layout change. */
+  async scheduleStashItem(
+    tripId: string,
+    stashId: string,
+    input: ItemMoveInput,
+  ): Promise<ItemMutationResult> {
+    try {
+      return await this.driver.withTransaction(async (driver) => {
+        if (!driver.listStashRows || !driver.deleteStashRow) {
+          return { ok: false, error: '候选存储不可用', code: 'storage' }
+        }
+        const row = (await driver.listStashRows(tripId)).find((row) => row.id === stashId)
+        const stash = row && mapStashRow(row, tripId)
+        if (!stash) return { ok: false, error: '候选不存在', code: 'not_found' }
+        const poi = stash.poi
+        const result = await new ItemsAdminRepository(driver).createItemInLayout(
+          tripId,
+          {
+            ...input,
+            title: stash.title ?? poi?.name,
+            note: stash.note ?? poi?.address,
+            type: poi?.type,
+            poi: poi
+              ? {
+                  amapId: poi.amapId || poi.id,
+                  name: poi.name,
+                  lat: poi.lat,
+                  lng: poi.lng,
+                  category: poi.category || poi.type,
+                  rating: poi.rating,
+                  introSummary: poi.introSummary || poi.address,
+                }
+              : null,
+            images: poi?.images,
+          },
+          driver,
+        )
+        if (!result.ok) return result
+        if (!(await driver.deleteStashRow(tripId, stashId))) {
+          throw new Error('Candidate disappeared before consumption')
+        }
+        return result
+      })
+    } catch {
+      return { ok: false, error: '保存失败', code: 'storage' }
+    }
+  }
+
+  private async createItemInLayout(
+    tripId: string,
+    input: ItemCreateInput,
+    transactionDriver?: ItemsAdminStoreDriver,
+  ): Promise<ItemMutationResult> {
     let metadata: ActivityItemMetadata
     try {
       metadata = readActivityItemMetadata(ActivityItemMetadataSchema.parse(input))
@@ -193,7 +250,14 @@ export class ItemsAdminRepository {
       input.index === undefined ? targetList.length : clampIndex(input.index, targetList.length)
     const nextItems = insertIntoList(items, targetList, index, created)
 
-    return this.persistLayout(tripId, nextItems, [dayId], insertedItem(nextItems, created.id), true)
+    return this.persistLayout(
+      tripId,
+      nextItems,
+      [dayId],
+      insertedItem(nextItems, created.id),
+      true,
+      transactionDriver,
+    )
   }
 
   /**
@@ -322,22 +386,22 @@ export class ItemsAdminRepository {
     affectedDayIds: string[],
     affectedItem: CanvasItem,
     upsertAffectedItem: boolean,
+    transactionDriver?: ItemsAdminStoreDriver,
   ): Promise<ItemMutationResult> {
     const normalizedItems = renumberItems(nextItems, affectedDayIds)
     const finalItem = normalizedItems.find((item) => item.id === affectedItem.id) ?? affectedItem
     const orders = affectedDayIds.flatMap((dayId) => orderPatchesForDay(normalizedItems, dayId))
+    const write = async (driver: ItemsAdminStoreDriver): Promise<ItemMutationResult> => {
+      if (upsertAffectedItem) await driver.upsertItemFull(tripId, itemToUpsert(finalItem))
+      await driver.updateItemOrders(tripId, orders)
+      const legs = await rebuildStoredLegs(driver, tripId)
+      const item = await withPersistedItemMetadata(driver, tripId, finalItem)
+      return { ok: true, item, legs }
+    }
+    // An outer transaction must see write failures so it can roll back.
+    if (transactionDriver) return write(transactionDriver)
     try {
-      const { responseItem, legs } = await this.driver.withTransaction(
-        async (transactionDriver) => {
-          if (upsertAffectedItem)
-            await transactionDriver.upsertItemFull(tripId, itemToUpsert(finalItem))
-          await transactionDriver.updateItemOrders(tripId, orders)
-          const legs = await rebuildStoredLegs(transactionDriver, tripId)
-          const responseItem = await withPersistedItemMetadata(transactionDriver, tripId, finalItem)
-          return { responseItem, legs }
-        },
-      )
-      return { ok: true, item: responseItem, legs }
+      return await this.driver.withTransaction(write)
     } catch {
       return { ok: false, error: '保存失败', code: 'storage' }
     }

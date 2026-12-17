@@ -12,6 +12,7 @@ import type { SqlDatabase, SqlValue } from '../db/driver.js'
 import { LEG_ROUTE_KEY, type DayRow, type ItemRow, type LegRow } from '../days/types.js'
 import { mapItemRow, normalizeLegQuality } from '../days/repository.js'
 import { recordTripEdit } from '../db/trip-edit-time.js'
+import { SqliteRecommendationsStoreDriver } from '../recommendations/driver-sqlite.js'
 import type { PlannedLeg } from './legs.js'
 import type { ItemFullUpsert, ItemOrderPatch, ItemsAdminStoreDriver } from './types.js'
 
@@ -20,6 +21,14 @@ const ITEM_COLUMNS =
 
 export class SqliteItemsAdminStoreDriver implements ItemsAdminStoreDriver {
   constructor(private readonly db: SqlDatabase) {}
+
+  listStashRows(tripId: string) {
+    return new SqliteRecommendationsStoreDriver(this.db).listStashRows(tripId)
+  }
+
+  deleteStashRow(tripId: string, stashId: string) {
+    return new SqliteRecommendationsStoreDriver(this.db).deleteStashRow(tripId, stashId)
+  }
 
   async listDayRows(tripId: string): Promise<DayRow[]> {
     const { rows } = await this.db.run(

@@ -10,18 +10,14 @@ import type { SqlDatabase } from './db/driver.js'
 import type { TripRepository } from './trips/repository.js'
 import type { TripContentRepository } from './content/repository.js'
 import { seedBuiltinTrip } from './seed/seed.js'
-import { createSqliteWorkbenchStore } from './days/driver-sqlite.js'
 import { readTripCanvas } from './days/repository.js'
 import type { WorkbenchStoreDriver } from './days/types.js'
 import { DaysAdminRepository } from './days-admin/repository.js'
-import { createSqliteDaysAdminStore } from './days-admin/driver-sqlite.js'
 import type { DaysAdminStoreDriver, DayThemeInput } from './days-admin/types.js'
 import { ItemsAdminRepository } from './items-admin/repository.js'
-import { createSqliteItemsAdminStore } from './items-admin/driver-sqlite.js'
 import type { ItemsAdminStoreDriver } from './items-admin/types.js'
 import type { TripUpdate } from './trips/types.js'
 import { mountToolsRoutes } from './tools/routes.js'
-import { createSqliteToolsStore } from './tools/driver-sqlite.js'
 import type { ToolsStoreDriver } from './tools/types.js'
 import { ChatMessageRepository } from './chat/repository.js'
 import { MemoryMessageStoreDriver } from './chat/driver-memory.js'
@@ -32,9 +28,7 @@ import { readJsonBody } from './http/body.js'
 import { registerAiProposalRoutes } from './ai-proposals/routes.js'
 import { MemoryAiProposalStore } from './ai-proposals/types.js'
 // ---- TripPatch writes (ticket 08, additive) --------------------------------
-import { createSqliteTripPatchStore } from './trip-patch/store-sqlite.js'
 import type { TripPatchStoreDriver } from './trip-patch/types.js'
-import { createSqliteRecommendationsStore } from './recommendations/driver-sqlite.js'
 import type {
   PoiSearch,
   RecommendationsStoreDriver,
@@ -52,7 +46,9 @@ import type { AiProviderStoreDriver } from './ai-providers/types.js'
 import { TripEventHub } from './trip-events/hub.js'
 import { registerTripEventRoutes } from './trip-events/routes.js'
 import { synchronizeTripSchedule } from './trip-events/schedule.js'
-import { RouteLookupCache, routeAmapLeg } from './recommendations/route.js'
+import { RouteLookupCache, routeAmapLeg } from './recommendations/driving-routes.js'
+import { mountLegRefreshRoutes } from './recommendations/leg-refresh-routes.js'
+import { createWorkbenchStores } from './workbench-stores.js'
 import { registerGuideParsingRoutes } from './guide-parsing/routes.js'
 import type { GuideSourceDependencies } from './guide-parsing/source.js'
 import { registerGuideImportRoutes } from './guide-import/routes.js'
@@ -174,6 +170,28 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
   // afresh, which makes a settings change effective on the next turn while
   // leaving the trip-scoped memory thread untouched.
   let sharedDb: SqlDatabase | null = null
+  let sqliteInitialization: ReturnType<typeof createSqliteTripRepository> | null = null
+  const openSqlite = () => {
+    if (sqliteInitialization) return sqliteInitialization
+    const opened = createSqliteTripRepository(
+      options.databaseUrl ?? process.env.TRIPS_DB_PATH ?? defaultDatabaseUrl(),
+    )
+    sqliteInitialization = opened
+    void opened.catch(() => {
+      if (sqliteInitialization === opened) sqliteInitialization = null
+    })
+    return opened
+  }
+
+  const {
+    resolveWorkbenchStore,
+    resolveDaysAdminStore,
+    resolveItemsAdminStore,
+    resolveRecommendationsStore,
+    resolveToolsStore,
+    resolveTripPatchStore,
+  } = createWorkbenchStores(options, async () => (await openSqlite()).db)
+
   let aiProviderRepository: AiProviderRepository | null = options.aiProviderStore
     ? new AiProviderRepository(options.aiProviderStore)
     : null
@@ -184,10 +202,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
       return aiProviderRepository
     }
     if (!sharedDb) {
-      const created = await createSqliteTripRepository(
-        options.databaseUrl ?? process.env.TRIPS_DB_PATH ?? defaultDatabaseUrl(),
-      )
-      sharedDb = created.db
+      sharedDb = (await openSqlite()).db
     }
     aiProviderRepository = new AiProviderRepository(new SqliteAiProviderStoreDriver(sharedDb))
     return aiProviderRepository
@@ -225,69 +240,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
   await server.init()
   registerGuideParsingRoutes(app, mastra)
 
-  // ---- Workbench canvas read (ticket 04, additive) --------------------------
-  // Read-only day/item/leg reads for the three-column workbench. Resolved
-  // lazily so in-memory test apps never open SQLite; when the default is
-  // used it reuses the same database file the trip repository opened.
-  let workbenchStore = options.workbenchStore ?? null
-  let workbenchDb: SqlDatabase | null = null
-  const resolveWorkbenchStore = async (): Promise<WorkbenchStoreDriver> => {
-    if (workbenchStore) return workbenchStore
-    if (!workbenchDb) {
-      const created = await createSqliteTripRepository(
-        options.databaseUrl ?? process.env.TRIPS_DB_PATH ?? defaultDatabaseUrl(),
-      )
-      workbenchDb = created.db
-    }
-    workbenchStore = createSqliteWorkbenchStore(workbenchDb)
-    return workbenchStore
-  }
-
-  // ---- Day-admin writes (ticket 10, additive) -------------------------------
-  // Create / theme-update / cascade-delete for workbench days. Resolved
-  // lazily like the workbench store; the default shares the same SQLite db.
-  let daysAdminStore = options.daysAdminStore ?? null
-  const resolveDaysAdminStore = async (): Promise<DaysAdminStoreDriver> => {
-    if (daysAdminStore) return daysAdminStore
-    if (!workbenchDb) {
-      if (options.workbenchStore) {
-        // The workbench store was injected (no db opened yet); open the
-        // default database ourselves, same rule as the workbench default.
-        const created = await createSqliteTripRepository(
-          options.databaseUrl ?? process.env.TRIPS_DB_PATH ?? defaultDatabaseUrl(),
-        )
-        workbenchDb = created.db
-      } else {
-        await resolveWorkbenchStore()
-      }
-    }
-    daysAdminStore = createSqliteDaysAdminStore(workbenchDb as NonNullable<typeof workbenchDb>)
-    return daysAdminStore
-  }
-
-  // ---- TripPatch writes (ticket 08, additive) -------------------------------
-  // Store behind the apply_trip_patch tool (the model's only write channel to
-  // trip data). Resolved like the workbench store: an injected driver in
-  // tests, else lazily over the same SQLite database. No TripPatch code runs
-  // unless a model actually calls the tool.
-  let tripPatchStore = options.tripPatchStore ?? null
-  let tripPatchDb: SqlDatabase | null = null
-  async function resolveTripPatchStore(): Promise<TripPatchStoreDriver> {
-    if (tripPatchStore) return tripPatchStore
-    if (!tripPatchDb) {
-      if (workbenchDb) {
-        tripPatchDb = workbenchDb
-      } else {
-        const created = await createSqliteTripRepository(
-          options.databaseUrl ?? process.env.TRIPS_DB_PATH ?? defaultDatabaseUrl(),
-        )
-        tripPatchDb = created.db
-      }
-    }
-    tripPatchStore = createSqliteTripPatchStore(tripPatchDb)
-    return tripPatchStore
-  }
-
   let tripRepository: TripRepository
   let contentRepository: TripContentRepository | undefined
   let messageStore: MessageStoreDriver | null = options.messageStore ?? null
@@ -296,22 +248,22 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
     tripRepository = options.tripRepository
     contentRepository = options.contentRepository
   } else {
-    const sqlite = await createSqliteTripRepository(
-      options.databaseUrl ?? process.env.TRIPS_DB_PATH ?? defaultDatabaseUrl(),
-    )
+    const sqlite = await openSqlite()
     tripRepository = sqlite.repository
     contentRepository = sqlite.contentRepository
     sharedDb = sqlite.db
-    workbenchDb = sqlite.db
     if (!options.aiProviderStore) {
       aiProviderRepository = new AiProviderRepository(new SqliteAiProviderStoreDriver(sqlite.db))
     }
-    workbenchStore = createSqliteWorkbenchStore(sqlite.db)
     messageStore = new SqliteMessageStoreDriver(sqlite.db)
     if (options.seedBuiltinTrip ?? options.databaseUrl === undefined) {
       await seedBuiltinTrip(sqlite.db)
     }
   }
+
+  const messageRepository = new ChatMessageRepository(
+    messageStore ?? new MemoryMessageStoreDriver(),
+  )
 
   registerGuideImportRoutes(app, () => options.guideImportDatabase ?? sharedDb)
 
@@ -479,8 +431,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
   app.get('/api/trips/:id/canvas', async (c) => {
     const trip = await tripRepository.get(c.req.param('id'))
     if (trip === null) return c.json({ error: '行程不存在' }, 404)
-    const canvas = await readTripCanvas(await resolveWorkbenchStore(), c.req.param('id'))
-    return c.json({ trip, ...canvas })
+    try {
+      const canvas = await readTripCanvas(await resolveWorkbenchStore(), c.req.param('id'))
+      return c.json({ trip, ...canvas })
+    } catch {
+      return c.json({ error: '行程画布暂不可读取，请稍后重试。' }, 503)
+    }
   })
 
   // ---- Tools panels: notes / checklist / gallery (ticket 14, additive) ------
@@ -488,19 +444,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
   // the workbench store: an injected driver in tests, else lazily over the
   // same SQLite database. All routes live in server/src/tools/routes.ts so
   // this file only carries this one hunk.
-  let toolsStore = options.toolsStore ?? null
-  let toolsDb: SqlDatabase | null = null
-  const resolveToolsStore = async (): Promise<ToolsStoreDriver> => {
-    if (toolsStore) return toolsStore
-    if (!toolsDb) {
-      const created = await createSqliteTripRepository(
-        options.databaseUrl ?? process.env.TRIPS_DB_PATH ?? defaultDatabaseUrl(),
-      )
-      toolsDb = created.db
-    }
-    toolsStore = createSqliteToolsStore(toolsDb)
-    return toolsStore
-  }
   mountToolsRoutes(app, {
     tripRepository,
     resolveToolsStore,
@@ -511,32 +454,17 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
   // The map consumes one aggregate snapshot; mutations remain separate so a
   // favorite can be removed without dropping a recommendation that is still
   // in the pending pool.
-  let recommendationsStore = options.recommendationsStore ?? null
-  let recommendationsDb: SqlDatabase | null = workbenchDb
-  const routeCache = new RouteLookupCache()
-  let resolveItemsAdminStoreForRecommendations: (() => Promise<ItemsAdminStoreDriver>) | null = null
-  const resolveRecommendationsStore = async (): Promise<RecommendationsStoreDriver> => {
-    if (recommendationsStore) return recommendationsStore
-    if (!recommendationsDb) {
-      const created = await createSqliteTripRepository(
-        options.databaseUrl ?? process.env.TRIPS_DB_PATH ?? defaultDatabaseUrl(),
-      )
-      recommendationsDb = created.db
-    }
-    recommendationsStore = createSqliteRecommendationsStore(recommendationsDb)
-    return recommendationsStore
-  }
   mountRecommendationsRoutes(app, {
     tripRepository,
     resolveStore: resolveRecommendationsStore,
     searchPoi: options.searchPoi ?? searchAmapPoi,
-    routeLegs: options.routeLegs ?? routeAmapLeg,
     onTripUpdated: (tripId, reason) => notifyTrip(tripId, 'canvas', reason),
-    routeRefresh: { cache: routeCache },
-    resolveItemsStore: async () => {
-      if (!resolveItemsAdminStoreForRecommendations) throw new Error('路线存储尚未初始化')
-      return resolveItemsAdminStoreForRecommendations()
-    },
+  })
+  mountLegRefreshRoutes(app, {
+    tripRepository,
+    routeLegs: options.routeLegs ?? routeAmapLeg,
+    routeRefresh: { cache: new RouteLookupCache() },
+    resolveItemsStore: resolveItemsAdminStore,
   })
 
   // ---- Day management writes (ticket 10, additive) --------------------------
@@ -612,26 +540,32 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
   // Successful manual edits append a lightweight 'system' message to the
   // trip's chat thread via ChatMessageRepository.recordSystemMessage —
   // no-throw, so the edit UX never depends on chat storage.
-  let itemsAdminStore = options.itemsAdminStore ?? null
-  const resolveItemsAdminStore = async (): Promise<ItemsAdminStoreDriver> => {
-    if (itemsAdminStore) return itemsAdminStore
-    if (!workbenchDb) {
-      if (options.workbenchStore) {
-        const created = await createSqliteTripRepository(
-          options.databaseUrl ?? process.env.TRIPS_DB_PATH ?? defaultDatabaseUrl(),
-        )
-        workbenchDb = created.db
-      } else {
-        await resolveWorkbenchStore()
-      }
-    }
-    itemsAdminStore = createSqliteItemsAdminStore(workbenchDb as NonNullable<typeof workbenchDb>)
-    return itemsAdminStore
-  }
-  resolveItemsAdminStoreForRecommendations = resolveItemsAdminStore
-  // Tolerant system-message seam; injected-only setups without a message
-  // store fall back to the same process-lifetime memory driver chat uses.
-  const systemMessages = new ChatMessageRepository(messageStore ?? new MemoryMessageStoreDriver())
+  // libSQL uses one writer. Keep the command and its post-commit history
+  // together so a competing schedule does not lock out that history write.
+  let stashScheduleTail = Promise.resolve()
+  app.post('/api/trips/:id/stash/:stashId/schedule', async (c) => {
+    const tripId = c.req.param('id')
+    const stashId = c.req.param('stashId')
+    const body = await readJsonBody(c)
+    if (body === null) return c.json({ error: '请求体必须是有效的 JSON' }, 400)
+
+    const scheduled = stashScheduleTail.then(async () => {
+      if ((await tripRepository.get(tripId)) === null) return c.json({ error: '行程不存在' }, 404)
+      const result = await new ItemsAdminRepository(
+        await resolveItemsAdminStore(),
+      ).scheduleStashItem(tripId, stashId, { dayId: body.dayId, index: body.index })
+      if (!result.ok) return tripError(c, result.error, result.code)
+      await messageRepository.recordSystemMessage(tripId, `手动添加卡片「${result.item.title}」`)
+      notifyTrip(tripId, 'canvas', 'stash_deleted')
+      notifyTrip(tripId, 'chat', 'manual_edit')
+      return c.json({ item: result.item, legs: result.legs }, 201)
+    })
+    stashScheduleTail = scheduled.then(
+      () => undefined,
+      () => undefined,
+    )
+    return scheduled
+  })
 
   app.post('/api/trips/:id/items', async (c) => {
     const tripId = c.req.param('id')
@@ -643,7 +577,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
       body,
     )
     if (!result.ok) return tripError(c, result.error, result.code)
-    await systemMessages.recordSystemMessage(tripId, `手动添加卡片「${result.item.title}」`)
+    await messageRepository.recordSystemMessage(tripId, `手动添加卡片「${result.item.title}」`)
     notifyTrip(tripId, 'canvas', 'item_created')
     notifyTrip(tripId, 'chat', 'manual_edit')
     return c.json({ item: result.item, legs: result.legs }, 201)
@@ -659,7 +593,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
       body,
     )
     if (!result.ok) return tripError(c, result.error, result.code)
-    await systemMessages.recordSystemMessage(
+    await messageRepository.recordSystemMessage(
       tripId,
       `手动调整顺序：移动卡片「${result.item.title}」`,
     )
@@ -678,7 +612,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
       body,
     )
     if (!result.ok) return tripError(c, result.error, result.code)
-    await systemMessages.recordSystemMessage(tripId, `手动复制卡片「${result.item.title}」`)
+    await messageRepository.recordSystemMessage(tripId, `手动复制卡片「${result.item.title}」`)
     notifyTrip(tripId, 'canvas', 'item_copied')
     notifyTrip(tripId, 'chat', 'manual_edit')
     return c.json({ item: result.item, legs: result.legs }, 201)
@@ -702,7 +636,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
       patch,
     )
     if (!result.ok) return tripError(c, result.error, result.code)
-    await systemMessages.recordSystemMessage(tripId, `手动编辑卡片「${result.item.title}」`)
+    await messageRepository.recordSystemMessage(tripId, `手动编辑卡片「${result.item.title}」`)
     notifyTrip(tripId, 'canvas', 'item_updated')
     notifyTrip(tripId, 'chat', 'manual_edit')
     return c.json({ item: result.item })
@@ -716,7 +650,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
       c.req.param('itemId'),
     )
     if (!result.ok) return tripError(c, result.error, result.code)
-    await systemMessages.recordSystemMessage(tripId, `手动删除卡片`)
+    await messageRepository.recordSystemMessage(tripId, `手动删除卡片`)
     notifyTrip(tripId, 'canvas', 'item_deleted')
     notifyTrip(tripId, 'chat', 'manual_edit')
     return c.json({ ok: true, legs: result.legs })
@@ -739,11 +673,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono<Ap
   // to the in-memory driver (process-lifetime persistence), which is enough
   // for agent-driven tests that don't care about the messages table. Event
   // schema is documented at the top of chat/routes.ts.
-  const messageRepository =
-    messageStore !== null
-      ? new ChatMessageRepository(messageStore)
-      : new ChatMessageRepository(new MemoryMessageStoreDriver())
-
   registerChatRoutes(app, {
     tripRepository,
     messages: messageRepository,

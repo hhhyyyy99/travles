@@ -98,7 +98,12 @@ export default function AppShell() {
     const tripId = activeTripId ?? state.tripId
     if (tripId) {
       return (
-        <WorkbenchPage tripId={tripId} onBack={backToTrips} initialPrompt={state.initialPrompt} />
+        <WorkbenchPage
+          key={tripId}
+          tripId={tripId}
+          onBack={backToTrips}
+          initialPrompt={state.initialPrompt}
+        />
       )
     }
     // ?view=workbench without a trip id falls back to the list.
