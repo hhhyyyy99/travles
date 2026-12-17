@@ -90,7 +90,15 @@ export default function WorkbenchPage({
   onBack: () => void
   initialPrompt?: string
 }) {
-  const { state, setState, canvasSyncing, reloadCanvas, beginCanvasWrite } = useTripCanvas(tripId)
+  const {
+    state,
+    setState,
+    confirmedCanvas,
+    canvasSyncing,
+    reloadCanvas,
+    beginCanvasWrite,
+    preparePrintCanvas,
+  } = useTripCanvas(tripId)
   const routeRefreshSequence = useRef(0)
   const routeRefreshInFlight = useRef<Promise<void> | null>(null)
   const routeRefreshQueued = useRef(false)
@@ -117,6 +125,7 @@ export default function WorkbenchPage({
   const [compactViewport, setCompactViewport] = useState(false)
   const [mobilePane, setMobilePane] = useState<MobilePane>('canvas')
   const [pendingMutationCount, setPendingMutationCount] = useState(0)
+  const [stashRevision, setStashRevision] = useState(0)
   const [lastScheduledStash, setLastScheduledStash] = useState<{ id: string; seq: number } | null>(
     null,
   )
@@ -426,17 +435,23 @@ export default function WorkbenchPage({
         images: input.images ?? [],
         pending: true,
       }
-      const result = await runItemMutation(
-        dataRef.current,
-        () => patchDays((days) => applyItemInsert(days, temp, dayId, index)),
-        () => scheduleWorkbenchStashItem(tripId, stashId, { dayId, index }),
-        ({ item: scheduled, legs }) => {
-          patchDays((days) => applyItemReplace(days, temporaryId, scheduled))
-          patchLegs(legs)
-          requestRouteRefresh()
-        },
-      )
-      if (!result) return false
+      setActionError('')
+      patchDays((days) => applyItemInsert(days, temp, dayId, index))
+      const result = await scheduleWorkbenchStashItem(tripId, stashId, { dayId, index })
+      if (!result.ok) {
+        // Only remove this operation's optimistic card. The server may already
+        // have committed, so refresh both views when pending writes settle.
+        patchDays((days) => applyItemRemove(days, temporaryId))
+        setActionError(result.error)
+        void reloadCanvas({
+          reason: 'reconcile',
+          onSettled: () => setStashRevision((revision) => revision + 1),
+        })
+        return false
+      }
+      patchDays((days) => applyItemReplace(days, temporaryId, result.data.item))
+      patchLegs(result.data.legs)
+      requestRouteRefresh()
       setLastScheduledStash({ id: stashId, seq: ++scheduledStashSeqRef.current })
       return true
     })
@@ -754,6 +769,7 @@ export default function WorkbenchPage({
                 onSchedulePoi={handleSchedulePoi}
                 onScheduleStash={handleScheduleStash}
                 lastScheduledStash={lastScheduledStash}
+                stashRevision={stashRevision}
                 syncing={isBusy}
               />
             </div>
@@ -793,12 +809,12 @@ export default function WorkbenchPage({
           onCancel={() => setPendingDelete(null)}
         />
       </div>
-      {state.status === 'ready' && (
+      {state.status === 'ready' && confirmedCanvas && (
         <WorkbenchPrintSheet
           ref={printSheetRef}
           trip={state.data.trip}
-          days={state.data.days}
-          legs={state.data.legs}
+          confirmedCanvas={confirmedCanvas}
+          prepareCanvas={preparePrintCanvas}
           onPrint={print}
         />
       )}

@@ -103,6 +103,7 @@ export interface MapPanelProps {
   ) => Promise<boolean>
   onScheduleStash?: (item: StashItem, dayId?: string, index?: number) => Promise<boolean>
   /** Notifies the map panel when a stash item was scheduled externally (e.g. canvas drag-drop). */
+  stashRevision?: number
   lastScheduledStash?: { id: string; seq: number } | null
   /** A card edit or remote update is recomputing the route projection. */
   syncing?: boolean
@@ -134,6 +135,7 @@ function TripMapPanel({
   focus,
   onSchedulePoi,
   onScheduleStash,
+  stashRevision,
   lastScheduledStash,
   syncing = false,
 }: MapPanelProps) {
@@ -217,6 +219,10 @@ function TripMapPanel({
       days.some((day) => day.id === current) ? current : (days[0]?.id ?? ''),
     )
   }, [days])
+
+  useEffect(() => {
+    if (stashRevision) refreshRecommendations()
+  }, [stashRevision, refreshRecommendations])
 
   useEffect(() => {
     if (!lastScheduledStash) return

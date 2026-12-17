@@ -21,12 +21,12 @@ import {
 } from '../../domain/workbench'
 import { fetchChecklist, fetchNotes, type ChecklistItem, type NoteItem } from '../../domain/tools'
 import { formatTripSchedule, type TripSummary } from '../../domain/tripList'
-import { fetchTripCanvas, type TripCanvasData } from '../../domain/workbenchApi'
+import { type TripCanvasData } from '../../domain/workbenchApi'
 
 export type WorkbenchPrintSheetProps = {
   trip: TripSummary
-  days: WorkbenchDay[]
-  legs: WorkbenchLeg[]
+  confirmedCanvas: PrintSnapshot
+  prepareCanvas: () => Promise<(() => PrintCanvasResult | null) | null>
   onPrint: () => void
 }
 
@@ -42,11 +42,12 @@ type AuxiliaryState = {
 }
 
 type PrintSnapshot = Pick<TripCanvasData, 'trip' | 'days' | 'legs'>
+type PrintCanvasResult = { snapshot: PrintSnapshot | null; stale: boolean }
 
 /** Current-trip print projection; no legacy guide or browser accommodation state is read here. */
 const WorkbenchPrintSheet = forwardRef<WorkbenchPrintSheetHandle, WorkbenchPrintSheetProps>(
-  function WorkbenchPrintSheet({ trip, days, legs, onPrint }, ref) {
-    const [snapshot, setSnapshot] = useState<PrintSnapshot>({ trip, days, legs })
+  function WorkbenchPrintSheet({ trip, confirmedCanvas, prepareCanvas, onPrint }, ref) {
+    const [snapshot, setSnapshot] = useState<PrintSnapshot>(confirmedCanvas)
     const [canvasFailed, setCanvasFailed] = useState(false)
     const [auxiliary, setAuxiliary] = useState<AuxiliaryState>({
       notes: null,
@@ -65,9 +66,8 @@ const WorkbenchPrintSheet = forwardRef<WorkbenchPrintSheetHandle, WorkbenchPrint
     }, [trip.id])
 
     useEffect(() => {
-      setSnapshot({ trip, days, legs })
-      setCanvasFailed(false)
-    }, [trip, days, legs])
+      setSnapshot(confirmedCanvas)
+    }, [confirmedCanvas])
 
     const loadSnapshot = useCallback(
       async (printRequested: boolean) => {
@@ -77,21 +77,24 @@ const WorkbenchPrintSheet = forwardRef<WorkbenchPrintSheetHandle, WorkbenchPrint
         const sequence = ++scope.sequence
         try {
           const [canvas, notes, checklist] = await Promise.all([
-            fetchTripCanvas(trip.id),
+            prepareCanvas(),
             fetchNotes(trip.id),
             fetchChecklist(trip.id),
           ])
           if (scopeRef.current !== scope || sequence !== scope.sequence) return
 
+          const current = canvas?.()
+          if (!current?.snapshot) return
+          const printSnapshot = current.snapshot
           const commitSnapshot = () => {
-            if (canvas.ok) setSnapshot(canvas.data)
-            setCanvasFailed(!canvas.ok)
-            setAuxiliary({
-              notes: notes.ok ? notes.data : null,
-              checklist: checklist.ok ? checklist.data : null,
+            setSnapshot(printSnapshot)
+            setCanvasFailed(current.stale)
+            setAuxiliary((previous) => ({
+              notes: notes.ok ? notes.data : previous.notes,
+              checklist: checklist.ok ? checklist.data : previous.checklist,
               notesFailed: !notes.ok,
               checklistFailed: !checklist.ok,
-            })
+            }))
           }
           if (printRequested) {
             // window.print snapshots the DOM synchronously, not the next React render.
@@ -104,7 +107,7 @@ const WorkbenchPrintSheet = forwardRef<WorkbenchPrintSheetHandle, WorkbenchPrint
           if (printRequested) scope.printing = false
         }
       },
-      [onPrint, trip.id],
+      [onPrint, prepareCanvas, trip.id],
     )
 
     useImperativeHandle(ref, () => ({ printCurrentSnapshot: () => loadSnapshot(true) }), [
@@ -190,6 +193,7 @@ const WorkbenchPrintSheet = forwardRef<WorkbenchPrintSheetHandle, WorkbenchPrint
         {auxiliary.notes !== null ? (
           <section className="print-workbench-notes" aria-label="行程便签">
             <h2>行程便签</h2>
+            {auxiliary.notesFailed && <p>便签刷新失败，保留上次内容。</p>}
             {auxiliary.notes.length > 0 ? (
               <ul>
                 {auxiliary.notes.map((note) => (
@@ -207,6 +211,7 @@ const WorkbenchPrintSheet = forwardRef<WorkbenchPrintSheetHandle, WorkbenchPrint
         {auxiliary.checklist !== null ? (
           <section className="print-workbench-checklist" aria-label="行前清单">
             <h2>行前清单</h2>
+            {auxiliary.checklistFailed && <p>清单刷新失败，保留上次内容。</p>}
             {auxiliary.checklist.length > 0 ? (
               <ul>
                 {auxiliary.checklist.map((item) => (

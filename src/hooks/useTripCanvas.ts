@@ -8,8 +8,9 @@ type CanvasState =
   | { status: 'ready'; data: TripCanvasData }
 
 type RefreshRequest = {
-  reason: 'initial' | 'event' | 'reconnect' | 'ai-patch'
+  reason: 'initial' | 'event' | 'reconnect' | 'ai-patch' | 'reconcile'
   onAccepted?: () => void
+  onSettled?: () => void
 }
 
 type TripScope = {
@@ -17,18 +18,25 @@ type TripScope = {
   sequence: number
   writeVersion: number
   writes: number
+  confirmed: TripCanvasData | null
+  printSequence: number
   current: RefreshRequest | null
   deferred: RefreshRequest | null
 }
 
 function mergeRefresh(previous: RefreshRequest | null, request: RefreshRequest): RefreshRequest {
   // Keep the AI route-upgrade callback when a trip event follows its invalidation.
-  return { ...request, onAccepted: request.onAccepted ?? previous?.onAccepted }
+  return {
+    ...request,
+    onAccepted: request.onAccepted ?? previous?.onAccepted,
+    onSettled: request.onSettled ?? previous?.onSettled,
+  }
 }
 
 /** The sole owner of reads that may replace the visible workbench canvas. */
 export function useTripCanvas(tripId: string) {
   const [state, setState] = useState<CanvasState>({ status: 'loading' })
+  const [confirmedCanvas, setConfirmedCanvas] = useState<TripCanvasData | null>(null)
   const [canvasSyncing, setCanvasSyncing] = useState(false)
   const scopeRef = useRef<TripScope | null>(null)
 
@@ -38,11 +46,14 @@ export function useTripCanvas(tripId: string) {
       sequence: 0,
       writeVersion: 0,
       writes: 0,
+      confirmed: null,
+      printSequence: 0,
       current: null,
       deferred: null,
     }
     scopeRef.current = scope
     setState({ status: 'loading' })
+    setConfirmedCanvas(null)
     setCanvasSyncing(false)
     return () => {
       if (scopeRef.current === scope) scopeRef.current = null
@@ -75,6 +86,8 @@ export function useTripCanvas(tripId: string) {
           return
 
         if (result.ok) {
+          scope.confirmed = result.data
+          setConfirmedCanvas(result.data)
           setState({ status: 'ready', data: result.data })
           latestRequest.onAccepted?.()
         } else {
@@ -83,6 +96,7 @@ export function useTripCanvas(tripId: string) {
             previous.status === 'ready' ? previous : { status: 'error', error: result.error },
           )
         }
+        latestRequest.onSettled?.()
       } finally {
         if (scopeRef.current === scope && scope.sequence === sequence) {
           scope.current = null
@@ -92,6 +106,33 @@ export function useTripCanvas(tripId: string) {
     },
     [tripId],
   )
+
+  // Printing must not read the visible canvas, which also contains optimistic edits.
+  // A background read or write that overlaps this request invalidates its result.
+  const preparePrintCanvas = useCallback(async () => {
+    const scope = scopeRef.current
+    if (scope?.tripId !== tripId) return null
+    const sequence = ++scope.printSequence
+    const readSequence = scope.sequence
+    const writeVersion = scope.writeVersion
+    const conflicted = scope.writes > 0 || scope.current !== null
+    const result = conflicted ? null : await fetchTripCanvas(tripId)
+    // Read the accepted snapshot at the moment the caller commits the print DOM.
+    return () => {
+      if (scopeRef.current !== scope || sequence !== scope.printSequence) return null
+      if (
+        result?.ok &&
+        scope.sequence === readSequence &&
+        scope.writeVersion === writeVersion &&
+        scope.writes === 0
+      ) {
+        scope.confirmed = result.data
+        setConfirmedCanvas(result.data)
+        return { snapshot: result.data, stale: false }
+      }
+      return { snapshot: scope.confirmed, stale: true }
+    }
+  }, [tripId])
 
   useEffect(() => {
     void reloadCanvas({ reason: 'initial' })
@@ -124,5 +165,13 @@ export function useTripCanvas(tripId: string) {
     }
   }
 
-  return { state, setState, canvasSyncing, reloadCanvas, beginCanvasWrite }
+  return {
+    state,
+    setState,
+    confirmedCanvas,
+    canvasSyncing,
+    reloadCanvas,
+    beginCanvasWrite,
+    preparePrintCanvas,
+  }
 }
