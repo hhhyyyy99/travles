@@ -53,8 +53,22 @@ const IMAGES_JSON = JSON.stringify([{ url: 'data:image/svg+xml;utf8,<svg/>', cap
 function seedRows(tripId: string) {
   return {
     days: [
-      { id: 'day-1', trip_id: tripId, idx: 0, date: '2026-10-02', theme: '抵达海拉尔', color: '#c26d4f' },
-      { id: 'day-2', trip_id: tripId, idx: 1, date: '2026-10-03', theme: '穿越莫尔格勒河', color: '#3f7d5c' },
+      {
+        id: 'day-1',
+        trip_id: tripId,
+        idx: 0,
+        date: '2026-10-02',
+        theme: '抵达海拉尔',
+        color: '#c26d4f',
+      },
+      {
+        id: 'day-2',
+        trip_id: tripId,
+        idx: 1,
+        date: '2026-10-03',
+        theme: '穿越莫尔格勒河',
+        color: '#3f7d5c',
+      },
     ],
     items: [
       {
@@ -143,7 +157,7 @@ function seedRows(tripId: string) {
   }
 }
 
-test('GET /api/trips/:id/canvas returns trip + days + legs (404 unknown trip)', async () => {
+void test('GET /api/trips/:id/canvas returns trip + days + legs (404 unknown trip)', async () => {
   const { app, store } = await createAppWithMemoryStores()
   const trip = await createTripViaApi(app, '国庆呼伦贝尔', '2026-10-02', '2026-10-03')
   const rows = seedRows(trip.id)
@@ -169,13 +183,19 @@ test('GET /api/trips/:id/canvas returns trip + days + legs (404 unknown trip)', 
   assert.equal(stay.pending, true, 'pending column coerces to boolean')
   const poi = stay.poi as Record<string, unknown>
   assert.equal(poi.name, '莫尔格勒河景区')
-  assert.equal((stay.images as Array<Record<string, unknown>>)[0]?.url, 'data:image/svg+xml;utf8,<svg/>')
+  assert.equal(
+    (stay.images as Array<Record<string, unknown>>)[0]?.url,
+    'data:image/svg+xml;utf8,<svg/>',
+  )
   const plain = items[1] as Record<string, unknown>
   assert.equal(plain.poi, null, 'no-POI item renders as a plain-text card')
 
   const legs = body.legs as Array<Record<string, unknown>>
   assert.equal(legs.length, 1, 'legs referencing unknown items are dropped')
-  assert.deepEqual(legs[0] && { km: legs[0].distanceKm, min: legs[0].durationMin }, { km: 30.3, min: 31 })
+  assert.deepEqual(legs[0] && { km: legs[0].distanceKm, min: legs[0].durationMin }, {
+    km: 30.3,
+    min: 31,
+  })
   assert.deepEqual(legs[0]?.fromItemId, 'item-a')
   assert.deepEqual(legs[0]?.toItemId, 'item-b')
 
@@ -183,7 +203,7 @@ test('GET /api/trips/:id/canvas returns trip + days + legs (404 unknown trip)', 
   assert.equal(missing.status, 404)
 })
 
-test('GET canvas for a trip without days/items returns empty canvas', async () => {
+void test('GET canvas for a trip without days/items returns empty canvas', async () => {
   const { app } = await createAppWithMemoryStores()
   const trip = await createTripViaApi(app, '空白行程', '2026-10-02', '2026-10-03')
   const res = await app.request(`/api/trips/${trip.id}/canvas`)
@@ -191,16 +211,57 @@ test('GET canvas for a trip without days/items returns empty canvas', async () =
   assert.deepEqual(await res.json(), { trip: JSON.parse(JSON.stringify(trip)), days: [], legs: [] })
 })
 
-test('assembleCanvas sorts days by idx and items by order, tolerating corrupt rows', () => {
+void test('GET canvas distinguishes a failed storage read from a valid empty trip', async () => {
+  const { app, store } = await createAppWithMemoryStores()
+  const trip = await createTripViaApi(app, '暂时不可读取', '2026-10-02', '2026-10-03')
+  store.listItemRows = async () => {
+    throw new Error('internal storage details')
+  }
+
+  const res = await app.request(`/api/trips/${trip.id}/canvas`)
+  assert.equal(res.status, 503)
+  assert.deepEqual(await res.json(), { error: '行程画布暂不可读取，请稍后重试。' })
+})
+
+void test('assembleCanvas sorts days by idx and items by order, tolerating corrupt rows', () => {
   const tripId = 't1'
   const rows = seedRows(tripId)
   const { days, legs } = assembleCanvas(
     [...rows.days, { id: '', trip_id: tripId, idx: 5, date: null, theme: null, color: null }],
-    [...rows.items, { id: 'item-bad', trip_id: tripId, day_id: 'day-1', item_order: 'x', type: 'weird', title: 42, note: null, poi: 'not json', images: null, pending: null }],
-    [...rows.legs, { id: '', trip_id: tripId, from_item_id: 'a', to_item_id: 'b', mode: null, distance_km: 1, duration_min: 1, polyline: null }],
+    [
+      ...rows.items,
+      {
+        id: 'item-bad',
+        trip_id: tripId,
+        day_id: 'day-1',
+        item_order: 'x',
+        type: 'weird',
+        title: 42,
+        note: null,
+        poi: 'not json',
+        images: null,
+        pending: null,
+      },
+    ],
+    [
+      ...rows.legs,
+      {
+        id: '',
+        trip_id: tripId,
+        from_item_id: 'a',
+        to_item_id: 'b',
+        mode: null,
+        distance_km: 1,
+        duration_min: 1,
+        polyline: null,
+      },
+    ],
   )
   assert.equal(days.length, 2)
-  assert.deepEqual(days.map((day) => day.id), ['day-1', 'day-2'])
+  assert.deepEqual(
+    days.map((day) => day.id),
+    ['day-1', 'day-2'],
+  )
   const day1 = days[0]
   assert.ok(day1)
   assert.deepEqual(
@@ -209,16 +270,19 @@ test('assembleCanvas sorts days by idx and items by order, tolerating corrupt ro
     ['item-a', 'item-bad', 'item-b', 'item-c'],
   )
   const bad = day1.items.find((item) => item.id === 'item-bad')
-  assert.deepEqual(bad && { type: bad.type, order: bad.order, poi: bad.poi, pending: bad.pending }, {
-    type: 'other',
-    order: 0,
-    poi: null,
-    pending: false,
-  })
+  assert.deepEqual(
+    bad && { type: bad.type, order: bad.order, poi: bad.poi, pending: bad.pending },
+    {
+      type: 'other',
+      order: 0,
+      poi: null,
+      pending: false,
+    },
+  )
   assert.equal(legs.length, 1)
 })
 
-test('canvas decoder accepts the flat PoiRef written by item-admin and the legacy nested location shape', () => {
+void test('canvas decoder accepts the flat PoiRef written by item-admin and the legacy nested location shape', () => {
   assert.deepEqual(mapPoiRef(JSON.stringify({ name: '平面点位', lat: 49.4, lng: 119.9 })), {
     amapId: '',
     name: '平面点位',
@@ -231,14 +295,21 @@ test('canvas decoder accepts the flat PoiRef written by item-admin and the legac
   assert.equal(mapPoiRef(POI_JSON)?.lat, 49.432)
 })
 
-test('canvas reads survive a SQLite database seeded directly (additive module, no schema change)', async () => {
+void test('canvas reads survive a SQLite database seeded directly (additive module, no schema change)', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'workbench-canvas-'))
   try {
     const { repository, db } = await createSqliteTripRepository(`file:${join(dir, 'trips.db')}`)
-    const created = await repository.create({ title: '库里的行程', startDate: '2026-10-02', endDate: '2026-10-03' })
+    const created = await repository.create({
+      title: '库里的行程',
+      startDate: '2026-10-02',
+      endDate: '2026-10-03',
+    })
     if (!created.ok) return assert.fail('trip creation failed')
     const tripId = created.trip.id
-    await db.run("INSERT INTO days (id, trip_id, idx, date, theme, color) VALUES ('d1', ?, 0, '2026-10-02', '接机日', '#c26d4f')", [tripId])
+    await db.run(
+      "INSERT INTO days (id, trip_id, idx, date, theme, color) VALUES ('d1', ?, 0, '2026-10-02', '接机日', '#c26d4f')",
+      [tripId],
+    )
     await db.run(
       "INSERT INTO items (id, trip_id, day_id, item_order, type, title, note, poi, images, pending) VALUES ('i1', ?, 'd1', 0, 'stay', '全季酒店', NULL, ?, NULL, 1)",
       [tripId, POI_JSON],
@@ -248,7 +319,10 @@ test('canvas reads survive a SQLite database seeded directly (additive module, n
       [tripId],
     )
 
-    const app = await createApp({ tripRepository: repository, databaseUrl: `file:${join(dir, 'trips.db')}` })
+    const app = await createApp({
+      tripRepository: repository,
+      databaseUrl: `file:${join(dir, 'trips.db')}`,
+    })
     const res = await app.request(`/api/trips/${tripId}/canvas`)
     assert.equal(res.status, 200)
     const body = (await res.json()) as {

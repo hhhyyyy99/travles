@@ -1,8 +1,8 @@
 /**
  * Workbench read repository (ticket 04) — tolerant normalization of raw
  * day/item/leg rows into the canonical TripCanvas shape (spec 测试接缝 #2
- * convention: reads NEVER throw; corrupt rows degrade and get dropped, the
- * same codec convention as src/domain/storage.ts and the trips repository).
+ * convention: corrupt rows are dropped without inventing data). Storage access
+ * failures are distinct from an empty result and handled at the HTTP boundary.
  */
 import { normalizeItemType, readActivityItemMetadata } from '@hailar/domain'
 import { asText } from '../trips/dates.js'
@@ -25,23 +25,16 @@ import type {
   WorkbenchStoreDriver,
 } from './types.js'
 
-/** Tolerant whole-trip canvas read; a failing driver → empty canvas. */
+/** Read a snapshot; a failed store read must not look like an empty trip. */
 export async function readTripCanvas(
   driver: WorkbenchStoreDriver,
   tripId: string,
 ): Promise<TripCanvas> {
-  let dayRows: DayRow[]
-  let itemRows: ItemRow[]
-  let legRows: LegRow[]
-  try {
-    ;[dayRows, itemRows, legRows] = await Promise.all([
-      driver.listDayRows(tripId),
-      driver.listItemRows(tripId),
-      driver.listLegRows(tripId),
-    ])
-  } catch {
-    return { days: [], legs: [] }
-  }
+  const [dayRows, itemRows, legRows] = await Promise.all([
+    driver.listDayRows(tripId),
+    driver.listItemRows(tripId),
+    driver.listLegRows(tripId),
+  ])
   return assembleCanvas(dayRows, itemRows, legRows, tripId)
 }
 

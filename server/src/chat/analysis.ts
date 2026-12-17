@@ -10,7 +10,7 @@ import { GeographicCheckSchema, type GeographicCheck } from '@hailar/domain'
 import { mapPoiRef } from '../days/repository.js'
 import type { DayRow, LegRow, ItemRow, PoiRef } from '../days/types.js'
 import { estimateLeg } from '../items-admin/legs.js'
-import { drivingRouteKey } from '../recommendations/route.js'
+import { drivingRouteKey } from '../recommendations/driving-routes.js'
 import type { DrivingRouteCheck, RoutePoint } from '../recommendations/types.js'
 import type { RoundWarning } from './round-meta.js'
 
@@ -47,7 +47,10 @@ export function isModificationRequest(content: string): boolean {
 /** Requests that carry schedule constraints even when they are not edits. */
 export function isScheduleRequest(content: string): boolean {
   const text = typeof content === 'string' ? content.trim() : ''
-  return isModificationRequest(text) || /(?:规划|计划|安排|行程|路线|自驾|酒店|住宿|航班|日期|天数|几天|出发|返程|抵达|到达)/.test(text)
+  return (
+    isModificationRequest(text) ||
+    /(?:规划|计划|安排|行程|路线|自驾|酒店|住宿|航班|日期|天数|几天|出发|返程|抵达|到达)/.test(text)
+  )
 }
 
 /**
@@ -91,7 +94,12 @@ export function detectTimeConstraintConflicts(
     }
   }
 
-  if (trip?.days !== undefined && Number.isFinite(trip.days) && requestedDays !== null && trip.days !== requestedDays) {
+  if (
+    trip?.days !== undefined &&
+    Number.isFinite(trip.days) &&
+    requestedDays !== null &&
+    trip.days !== requestedDays
+  ) {
     conflicts.push({
       message: `当前计划有 ${trip.days} 天，本次要求 ${requestedDays} 天，日期与天数需要先对齐。`,
       suggestion: '请选择保留当前天数，或确认按新的天数重排。',
@@ -127,7 +135,8 @@ function detectTimeOrderingConflicts(content: string, yearHint?: string): TimeCo
   for (let index = 1; index < markers.length; index += 1) {
     const previous = markers[index - 1]
     const current = markers[index]
-    if (!previous || !current || previous.date !== current.date || previous.kind === current.kind) continue
+    if (!previous || !current || previous.date !== current.date || previous.kind === current.kind)
+      continue
     const impossible = previous.minutes >= current.minutes
     if (!impossible) continue
     const first = previous.kind === 'departure' ? '出发' : '抵达'
@@ -152,20 +161,25 @@ function readTimeMarkers(content: string, yearHint?: string): TimeMarker[] {
     const kind = /到达|抵达|落地|入住/.test(eventToken) ? 'arrival' : 'departure'
     const minutes = parseTime(timeToken)
     if (minutes === null) return
-    const date = parseMarkerDate(dateToken, yearHint) ?? dateBefore(content, position, yearHint) ?? '__same-day__'
+    const date =
+      parseMarkerDate(dateToken, yearHint) ??
+      dateBefore(content, position, yearHint) ??
+      '__same-day__'
     const key = `${position}|${kind}|${date}|${minutes}`
     if (seen.has(key)) return
     seen.add(key)
     markers.push({ date, minutes, label: formatClock(minutes), kind, position })
   }
 
-  const timeBeforeEvent = /(?:(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}(?:日|号)?)\s*)?(\d{1,2}[:：]\d{2}|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里)\s*(到达|抵达|落地|入住|出发|离开|返程|起飞|赶飞机)/g
+  const timeBeforeEvent =
+    /(?:(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}(?:日|号)?)\s*)?(\d{1,2}[:：]\d{2}|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里)\s*(到达|抵达|落地|入住|出发|离开|返程|起飞|赶飞机)/g
   for (const match of content.matchAll(timeBeforeEvent)) {
     const position = match.index ?? 0
     addMarker(position, match[1], match[2] ?? '', match[3] ?? '')
   }
 
-  const eventBeforeTime = /(?:(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}(?:日|号)?)\s*)?(到达|抵达|落地|入住|出发|离开|返程|起飞|赶飞机)\s*(?:时间|于)?\s*(\d{1,2}[:：]\d{2}|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里)/g
+  const eventBeforeTime =
+    /(?:(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}(?:日|号)?)\s*)?(到达|抵达|落地|入住|出发|离开|返程|起飞|赶飞机)\s*(?:时间|于)?\s*(\d{1,2}[:：]\d{2}|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里)/g
   for (const match of content.matchAll(eventBeforeTime)) {
     const position = match.index ?? 0
     addMarker(position, match[1], match[3] ?? '', match[2] ?? '')
@@ -224,9 +238,13 @@ function dateBefore(content: string, position: number, yearHint?: string): strin
 }
 
 function readDateRange(content: string, yearHint?: string): ParsedDateRange | null {
-  const iso = content.match(/(\d{4}-\d{1,2}-\d{1,2}).{0,16}?(?:至|到|[-~至到]).{0,16}?(\d{4}-\d{1,2}-\d{1,2})/)
+  const iso = content.match(
+    /(\d{4}-\d{1,2}-\d{1,2}).{0,16}?(?:至|到|[-~至到]).{0,16}?(\d{4}-\d{1,2}-\d{1,2})/,
+  )
   if (iso) return normalizeDatePair(iso[1], iso[2])
-  const short = content.match(/(\d{1,2})\s*(?:月|[./-])\s*(\d{1,2})\s*(?:日|号)?\s*(?:至|到|[-~])\s*(\d{1,2})\s*(?:月|[./-])\s*(\d{1,2})\s*(?:日|号)?/)
+  const short = content.match(
+    /(\d{1,2})\s*(?:月|[./-])\s*(\d{1,2})\s*(?:日|号)?\s*(?:至|到|[-~])\s*(\d{1,2})\s*(?:月|[./-])\s*(\d{1,2})\s*(?:日|号)?/,
+  )
   if (short) {
     const year = yearHint ?? String(new Date().getUTCFullYear())
     return normalizeDatePair(`${year}-${short[1]}-${short[2]}`, `${year}-${short[3]}-${short[4]}`)
@@ -234,7 +252,10 @@ function readDateRange(content: string, yearHint?: string): ParsedDateRange | nu
   return null
 }
 
-function normalizeDatePair(first: string | undefined, second: string | undefined): ParsedDateRange | null {
+function normalizeDatePair(
+  first: string | undefined,
+  second: string | undefined,
+): ParsedDateRange | null {
   if (!first || !second) return null
   const a = toIsoDate(first)
   const b = toIsoDate(second)
@@ -251,11 +272,19 @@ export type ItineraryGeography = {
 }
 
 /** Convert stored and cross-day drive rows into warnings the round metadata can carry. */
-export function longDriveWarnings(legs: LegRow[], items: ItemRow[], days: DayRow[] = []): RoundWarning[] {
+export function longDriveWarnings(
+  legs: LegRow[],
+  items: ItemRow[],
+  days: DayRow[] = [],
+): RoundWarning[] {
   return analyzeItineraryGeography(legs, items, days).warnings.map(({ value }) => value)
 }
 
-export function analyzeItineraryGeography(legs: LegRow[], items: ItemRow[], days: DayRow[]): ItineraryGeography {
+export function analyzeItineraryGeography(
+  legs: LegRow[],
+  items: ItemRow[],
+  days: DayRow[],
+): ItineraryGeography {
   const titles = new Map<string, string>()
   const points = new Map<string, RoutePoint>()
   for (const row of Array.isArray(items) ? items : []) {
@@ -282,8 +311,19 @@ export function analyzeItineraryGeography(legs: LegRow[], items: ItemRow[], days
     const from = titles.get(fromItemId) || fromItemId || '上一站'
     const to = titles.get(toItemId) || toItemId || '下一站'
     const estimated = leg?.quality !== 'measured' || typeof leg.duration_min !== 'number'
-    if (fromItemId && toItemId && leg?.quality !== 'pending' && (durationMin > 0 || (!estimated && leg.duration_min === 0))) {
-      const parsed = GeographicCheckSchema.safeParse({ from, to, durationMin, source: 'itinerary', estimated })
+    if (
+      fromItemId &&
+      toItemId &&
+      leg?.quality !== 'pending' &&
+      (durationMin > 0 || (!estimated && leg.duration_min === 0))
+    ) {
+      const parsed = GeographicCheckSchema.safeParse({
+        from,
+        to,
+        durationMin,
+        source: 'itinerary',
+        estimated,
+      })
       if (parsed.success) checks.push({ routeKey, value: parsed.data })
     }
     if (durationMin <= LONG_DRIVE_LIMIT_MINUTES) continue
@@ -306,7 +346,11 @@ export function analyzeItineraryGeography(legs: LegRow[], items: ItemRow[], days
     if (routeKey) routeKeys.add(routeKey)
     if (!warning) continue
     warnings.push({ routeKey, value: warning })
-    const parsed = GeographicCheckSchema.safeParse({ ...warning, source: 'itinerary', estimated: true })
+    const parsed = GeographicCheckSchema.safeParse({
+      ...warning,
+      source: 'itinerary',
+      estimated: true,
+    })
     if (parsed.success) checks.push({ routeKey, value: parsed.data })
   }
   return { checks, warnings, routeKeys }
@@ -316,7 +360,8 @@ export function analyzeItineraryGeography(legs: LegRow[], items: ItemRow[], days
 function readItineraryPoint(value: unknown): RoutePoint | undefined {
   if (typeof value !== 'string' || value === '') return undefined
   try {
-    const poi = JSON.parse(value) as (Partial<RoutePoint> & { location?: Partial<RoutePoint> }) | null
+    const poi = JSON.parse(value) as
+      (Partial<RoutePoint> & { location?: Partial<RoutePoint> }) | null
     const lat = poi?.location?.lat ?? poi?.lat
     const lng = poi?.location?.lng ?? poi?.lng
     return typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : undefined
@@ -336,8 +381,11 @@ export function mergeGeographicChecks(
   routeChecks: DrivingRouteCheck[],
 ): GeographicCheck[] {
   const routeByCoordinates = new Map(routeChecks.map(({ routeKey, value }) => [routeKey, value]))
-  const modelByName = new Map(modelChecks.map((check) => [displayPairKey(check.from, check.to), check]))
-  for (const { from, to } of routeByCoordinates.values()) modelByName.delete(displayPairKey(from, to))
+  const modelByName = new Map(
+    modelChecks.map((check) => [displayPairKey(check.from, check.to), check]),
+  )
+  for (const { from, to } of routeByCoordinates.values())
+    modelByName.delete(displayPairKey(from, to))
   const itinerary = itineraryChecks.flatMap(({ routeKey, value }) => {
     if (routeKey && routeByCoordinates.has(routeKey)) return []
     const matched = modelByName.delete(displayPairKey(value.from, value.to))
@@ -347,9 +395,15 @@ export function mergeGeographicChecks(
 }
 
 /** Reconcile model-authored warning text with structured checks; itinerary warnings use route keys. */
-export function dropSupersededModelDriveWarnings(warnings: RoundWarning[], checks: GeographicCheck[]): RoundWarning[] {
+export function dropSupersededModelDriveWarnings(
+  warnings: RoundWarning[],
+  checks: GeographicCheck[],
+): RoundWarning[] {
   const pairs = new Set(checks.map(({ from, to }) => displayPairKey(from, to)))
-  return warnings.filter(({ kind, from, to }) => kind !== 'long-drive' || !from || !to || !pairs.has(displayPairKey(from, to)))
+  return warnings.filter(
+    ({ kind, from, to }) =>
+      kind !== 'long-drive' || !from || !to || !pairs.has(displayPairKey(from, to)),
+  )
 }
 
 export function reportedDriveWarnings(checks: GeographicCheck[]): RoundWarning[] {
@@ -370,7 +424,11 @@ export function reportedDriveWarnings(checks: GeographicCheck[]): RoundWarning[]
 type CrossDayDrive = { from: string; to: string; warning?: RoundWarning }
 
 /** Find day boundaries without stored legs and warn when the coordinate estimate is long. */
-function crossDayDrives(days: DayRow[], items: ItemRow[], storedPairs: ReadonlySet<string>): CrossDayDrive[] {
+function crossDayDrives(
+  days: DayRow[],
+  items: ItemRow[],
+  storedPairs: ReadonlySet<string>,
+): CrossDayDrive[] {
   const orderedDays = (Array.isArray(days) ? days : [])
     .map((row, sourceIndex) => ({ id: text(row?.id), index: integer(row?.idx), sourceIndex }))
     .filter((entry) => entry.id !== '' && entry.index >= 0)
@@ -392,7 +450,9 @@ function crossDayDrives(days: DayRow[], items: ItemRow[], storedPairs: ReadonlyS
     else itemsByDay.set(dayId, [entry])
   }
   for (const bucket of itemsByDay.values()) {
-    bucket.sort((a, b) => a.order - b.order || a.sourceIndex - b.sourceIndex || a.id.localeCompare(b.id))
+    bucket.sort(
+      (a, b) => a.order - b.order || a.sourceIndex - b.sourceIndex || a.id.localeCompare(b.id),
+    )
   }
 
   const drives: CrossDayDrive[] = []
@@ -445,7 +505,6 @@ export function warningAsText(warning: RoundWarning): string {
   return warning.suggestion ? `${warning.message} ${warning.suggestion}` : warning.message
 }
 
-
 function toIsoDate(value: string): string | null {
   const match = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
   if (!match) return null
@@ -453,7 +512,12 @@ function toIsoDate(value: string): string | null {
   const month = Number(match[2])
   const day = Number(match[3])
   const date = new Date(Date.UTC(year, month - 1, day))
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  )
+    return null
   return date.toISOString().slice(0, 10)
 }
 

@@ -19,6 +19,7 @@
  */
 import type { ActivityItemMetadata } from '@hailar/domain'
 import type { CanvasItem, CanvasLeg, DayRow, ItemRow, LegRow } from '../days/types.js'
+import type { StashRow } from '../recommendations/types.js'
 import type { PlannedLeg } from './legs.js'
 
 /** Full item row the driver upserts (poi/images as serialized JSON text). */
@@ -49,6 +50,8 @@ export interface ItemsAdminStoreDriver {
   getItemRow(itemId: string): Promise<ItemRow | null>
   /** Run a layout mutation atomically; the callback receives the scoped driver. */
   withTransaction<T>(fn: (store: ItemsAdminStoreDriver) => Promise<T>): Promise<T>
+  listStashRows?(tripId: string): Promise<StashRow[]>
+  deleteStashRow?(tripId: string, stashId: string): Promise<boolean>
   upsertItemFull(tripId: string, item: ItemFullUpsert): Promise<void>
   /** Batch-rewrite day/order columns; rows outside the trip are ignored. */
   updateItemOrders(tripId: string, orders: ItemOrderPatch[]): Promise<void>
@@ -67,13 +70,11 @@ export type ItemMutationResult =
 
 /** Result of a field edit (title/note/images); legs are unaffected. */
 export type ItemUpdateResult =
-  | { ok: true; item: CanvasItem }
-  | { ok: false; error: string; code: ItemsAdminErrorCode }
+  { ok: true; item: CanvasItem } | { ok: false; error: string; code: ItemsAdminErrorCode }
 
 /** Result of a card delete; the response carries the recomputed legs. */
 export type ItemDeleteResult =
-  | { ok: true; legs: CanvasLeg[] }
-  | { ok: false; error: string; code: ItemsAdminErrorCode }
+  { ok: true; legs: CanvasLeg[] } | { ok: false; error: string; code: ItemsAdminErrorCode }
 
 /** Raw move/copy payloads off the request body (values unvalidated). */
 export interface ItemMoveInput {

@@ -57,14 +57,12 @@ import { useRouteMap } from '../../hooks/useRouteMap'
 import {
   addFavorite,
   addToStash,
-  fetchRecommendations,
   filterRecommendations,
   isRecommendationSearchDegraded,
   recommendationFilterCounts,
   recommendationTypeLabel,
   removeFavorite,
   removeFromStash,
-  searchRecommendationsWithMeta,
   selectMapOverlayMarkers,
   type FavoriteItem,
   type RecommendationPoi,
@@ -80,16 +78,7 @@ import {
   renderWorkbenchRoutes,
   type WorkbenchRouteDay,
 } from '../../services/workbenchMap'
-import { subscribeTripEvents } from '../../domain/tripEvents'
-
-const RECOMMENDATION_EVENT_REASONS = new Set([
-  'stash_added',
-  'stash_deleted',
-  'favorite_added',
-  'favorite_deleted',
-  'ai_patch',
-  'ai_proposal',
-])
+import { useTripRecommendations } from '../../hooks/useTripRecommendations'
 
 export interface MapPanelProps {
   tripId: string
@@ -114,6 +103,7 @@ export interface MapPanelProps {
   ) => Promise<boolean>
   onScheduleStash?: (item: StashItem, dayId?: string, index?: number) => Promise<boolean>
   /** Notifies the map panel when a stash item was scheduled externally (e.g. canvas drag-drop). */
+  stashRevision?: number
   lastScheduledStash?: { id: string; seq: number } | null
   /** A card edit or remote update is recomputing the route projection. */
   syncing?: boolean
@@ -131,7 +121,11 @@ function findSelectedItem(
   return null
 }
 
-export default function MapPanel({
+export default function MapPanel(props: MapPanelProps) {
+  return <TripMapPanel key={props.tripId} {...props} />
+}
+
+function TripMapPanel({
   tripId,
   days,
   legs,
@@ -141,6 +135,7 @@ export default function MapPanel({
   focus,
   onSchedulePoi,
   onScheduleStash,
+  stashRevision,
   lastScheduledStash,
   syncing = false,
 }: MapPanelProps) {
@@ -166,11 +161,8 @@ export default function MapPanel({
   const [mapReadyTick, setMapReadyTick] = useState(0)
   const [zoom, setZoom] = useState(5)
   const [viewDropdownOpen, setViewDropdownOpen] = useState(false)
-  const [viewDayId, setViewDayId] = useState<string | null>(null)
+  const [mapFilterDayId, setMapFilterDayId] = useState<string | null>(null)
   const [carouselIndex, setCarouselIndex] = useState(0)
-  const [favorites, setFavorites] = useState<FavoriteItem[]>([])
-  const [stash, setStash] = useState<StashItem[]>([])
-  const [recommendations, setRecommendations] = useState<RecommendationPoi[]>([])
   const [recommendationsEnabled, setRecommendationsEnabled] = useState(false)
   const [stashMapEnabled, setStashMapEnabled] = useState(false)
   const [drawerHeight, setDrawerHeight] = useState(DRAWER_DEFAULT_HEIGHT)
@@ -187,23 +179,34 @@ export default function MapPanel({
   const [regionFilter, setRegionFilter] = useState('all')
   const [typeFilter, setTypeFilter] = useState<RecommendationType | 'all'>('all')
   const [recommendationQuery, setRecommendationQuery] = useState('沿途推荐')
-  const [recommendationError, setRecommendationError] = useState('')
-  const [liveSearchDone, setLiveSearchDone] = useState(false)
   const [amapConfigured, setAmapConfigured] = useState<boolean>(() =>
     typeof window !== 'undefined' ? Boolean(window.AMap || window.TIBET_AMAP_CONFIG) : false,
   )
-  const [serverAmapConfigured, setServerAmapConfigured] = useState<boolean | null>(null)
   const [schedulingKeys, setSchedulingKeys] = useState<Set<string>>(new Set())
-  const [selectedDayId, setSelectedDayId] = useState(days[0]?.id ?? '')
+  const [scheduleTargetDayId, setScheduleTargetDayId] = useState(days[0]?.id ?? '')
   const mapBodyRef = useRef<HTMLDivElement | null>(null)
   // Existing standalone/browser fixtures do not mount the recommendations API;
   // keep the detail-card toggle usable while the server-backed state remains
   // authoritative whenever the endpoint is available.
   const [localFavoriteKeys, setLocalFavoriteKeys] = useState<Set<string>>(new Set())
-  const [recommendationsApiAvailable, setRecommendationsApiAvailable] = useState(false)
-  const searchRequestRef = useRef(0)
-  const recommendationsEnabledRef = useRef(recommendationsEnabled)
-  recommendationsEnabledRef.current = recommendationsEnabled
+  const {
+    recommendations,
+    stash,
+    setStash,
+    favorites,
+    recommendationsApiAvailable,
+    recommendationError,
+    setRecommendationError,
+    refreshRecommendations,
+    liveSearchDone,
+    serverAmapConfigured,
+  } = useTripRecommendations({
+    tripId,
+    enabled: recommendationsEnabled,
+    query: recommendationQuery,
+    region: regionFilter,
+    type: typeFilter,
+  })
   const onSelectItemRef = useRef(onSelectItem)
   onSelectItemRef.current = onSelectItem
 
@@ -212,36 +215,14 @@ export default function MapPanel({
   const hasDetail = selected !== null && poi !== null
 
   useEffect(() => {
-    setSelectedDayId((current) =>
+    setScheduleTargetDayId((current) =>
       days.some((day) => day.id === current) ? current : (days[0]?.id ?? ''),
     )
   }, [days])
 
-  const refreshRecommendations = (): void => {
-    void fetchRecommendations(tripId).then((result) => {
-      if (!result.ok) {
-        setRecommendationsApiAvailable(false)
-        setRecommendationError(result.error)
-        return
-      }
-      setRecommendationsApiAvailable(true)
-      // A refresh after a mutation should keep the active search result. The
-      // aggregate endpoint intentionally contains saved rows only, so
-      // replacing an active query with it would make other results disappear.
-      if (!recommendationsEnabledRef.current) setRecommendations(result.data.recommendations)
-      setStash(result.data.stash)
-      setFavorites(result.data.favorites)
-      setRecommendationError('')
-    })
-  }
-
   useEffect(() => {
-    setServerAmapConfigured(null)
-    refreshRecommendations()
-    // A map panel is mounted once per trip; the callback intentionally uses
-    // the current trip id only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tripId])
+    if (stashRevision) refreshRecommendations()
+  }, [stashRevision, refreshRecommendations])
 
   useEffect(() => {
     if (!lastScheduledStash) return
@@ -250,8 +231,7 @@ export default function MapPanel({
       current.stashId === lastScheduledStash.id ? { poiId: null } : current,
     )
     refreshRecommendations()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastScheduledStash?.seq])
+  }, [lastScheduledStash, refreshRecommendations, setStash])
 
   useEffect(() => {
     const element = mapBodyRef.current
@@ -268,24 +248,6 @@ export default function MapPanel({
   }, [])
 
   useEffect(() => {
-    let active = true
-    const unsubscribe = subscribeTripEvents(tripId, {
-      onUpdate: (event) => {
-        if (active && event.kind === 'canvas' && RECOMMENDATION_EVENT_REASONS.has(event.reason)) {
-          refreshRecommendations()
-        }
-      },
-    })
-    return () => {
-      active = false
-      unsubscribe()
-    }
-    // The subscription is trip-scoped; refreshRecommendations reads current
-    // recommendation state through its ref and stable React state setters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tripId])
-
-  useEffect(() => {
     if (amapConfigured) return
     let active = true
     void discoverAmapConfig().then((config) => {
@@ -295,35 +257,6 @@ export default function MapPanel({
       active = false
     }
   }, [amapConfigured])
-
-  useEffect(() => {
-    if (!recommendationsEnabled) {
-      setLiveSearchDone(false)
-      return
-    }
-    const requestId = searchRequestRef.current + 1
-    searchRequestRef.current = requestId
-    setLiveSearchDone(false)
-    // Search is the same backend POI channel used by AI recommendation chips.
-    // Saved rows remain visible when the provider is unavailable.
-    void searchRecommendationsWithMeta(tripId, recommendationQuery, {
-      region: regionFilter,
-      type: typeFilter,
-    }).then((result) => {
-      if (requestId !== searchRequestRef.current) return
-      if (result.ok) {
-        setRecommendations(result.data)
-        if (result.amapConfigured !== undefined) {
-          setServerAmapConfigured(result.amapConfigured)
-        }
-        setRecommendationError('')
-      } else {
-        setRecommendations([])
-        setRecommendationError(result.error)
-      }
-      setLiveSearchDone(true)
-    })
-  }, [recommendationsEnabled, recommendationQuery, regionFilter, typeFilter, tripId])
 
   const recommendationPool = useMemo(() => {
     const byKey = new Map<string, RecommendationPoi>()
@@ -403,8 +336,8 @@ export default function MapPanel({
   )
   const markers = useMemo(() => poiMarkersForDays(days), [days])
   const activeDayId = useMemo(
-    () => resolveActiveDayId(days, viewDayId, selectedItemId),
-    [days, viewDayId, selectedItemId],
+    () => resolveActiveDayId(days, mapFilterDayId, selectedItemId),
+    [days, mapFilterDayId, selectedItemId],
   )
   const hiddenMarkers = useMemo(
     () => hiddenByCollision(markers, zoom, activeDayId),
@@ -459,8 +392,8 @@ export default function MapPanel({
   useEffect(() => {
     const handle = handleRef.current
     if (!handle || selectedItemId !== null) return
-    if (viewDayId && viewDayId !== 'all') {
-      const dayIndex = days.findIndex((candidate) => candidate.id === viewDayId)
+    if (mapFilterDayId && mapFilterDayId !== 'all') {
+      const dayIndex = days.findIndex((candidate) => candidate.id === mapFilterDayId)
       const day = dayIndex >= 0 ? days[dayIndex] : undefined
       if (day) {
         fitWorkbenchCoordinates(handle, dayFitCoordinates(day, legs, days[dayIndex - 1]))
@@ -468,7 +401,7 @@ export default function MapPanel({
       }
     }
     fitWorkbenchCoordinates(handle, tripFitCoordinates(days, legs))
-  }, [handleRef, selectedItemId, viewDayId, days, legs, mapReadyTick])
+  }, [handleRef, selectedItemId, mapFilterDayId, days, legs, mapReadyTick])
 
   // AI-message POI link click (ticket 07) → pan to the coordinate. Panning
   // only: the linked POI is not an itinerary item, so no detail card opens.
@@ -481,14 +414,14 @@ export default function MapPanel({
   }, [handleRef, focus])
 
   const fitOverview = (): void => {
-    setViewDayId(null)
+    setMapFilterDayId(null)
     setViewDropdownOpen(false)
     const handle = handleRef.current
     if (handle) fitWorkbenchCoordinates(handle, tripFitCoordinates(days, legs))
   }
 
   const focusViewDay = (dayId: string): void => {
-    setViewDayId(dayId)
+    setMapFilterDayId(dayId)
     setViewDropdownOpen(false)
     const day = days.find((candidate) => candidate.id === dayId)
     const handle = handleRef.current
@@ -578,9 +511,9 @@ export default function MapPanel({
   }
 
   const scheduleStash = async (item: StashItem): Promise<void> => {
-    if (!selectedDayId || !onScheduleStash) return
+    if (!scheduleTargetDayId || !onScheduleStash) return
     await runWithScheduleGuard(item.id, async () => {
-      if (await onScheduleStash(item, selectedDayId)) {
+      if (await onScheduleStash(item, scheduleTargetDayId)) {
         setStash((current) => current.filter((entry) => entry.id !== item.id))
         setSelectedRecommendationId(null)
         refreshRecommendations()
@@ -594,10 +527,10 @@ export default function MapPanel({
   ): Promise<void> => {
     const pending = stash.find((item) => item.id === stashId)
     if (pending && onScheduleStash) return scheduleStash(pending)
-    if (!selectedDayId || !onSchedulePoi) return
+    if (!scheduleTargetDayId || !onSchedulePoi) return
     const key = stashId ?? poiKey(target)
     await runWithScheduleGuard(key, async () => {
-      const scheduled = await onSchedulePoi(target, stashId, selectedDayId)
+      const scheduled = await onSchedulePoi(target, stashId, scheduleTargetDayId)
       if (scheduled) {
         if (stashId) setStash((current) => current.filter((entry) => entry.id !== stashId))
         setSelectedRecommendationId(null)
@@ -669,7 +602,7 @@ export default function MapPanel({
             onClick={() => setViewDropdownOpen((open) => !open)}
             className="lj-float-pill rounded-full px-[12px] py-[5px] text-[12px] font-[550] text-ink hover:border-green transition-colors"
           >
-            {viewDayId ? viewDropdownLabel(days, viewDayId) : '总览'} ▾
+            {mapFilterDayId ? viewDropdownLabel(days, mapFilterDayId) : '总览'} ▾
           </button>
           {viewDropdownOpen && (
             <ul
@@ -682,7 +615,7 @@ export default function MapPanel({
                 <button
                   type="button"
                   role="option"
-                  aria-selected={viewDayId === null}
+                  aria-selected={mapFilterDayId === null}
                   data-map-view-option="overview"
                   onClick={fitOverview}
                   className="w-full px-[12px] py-[6px] text-left hover:bg-paper"
@@ -697,7 +630,7 @@ export default function MapPanel({
                     <button
                       type="button"
                       role="option"
-                      aria-selected={viewDayId === day.id}
+                      aria-selected={mapFilterDayId === day.id}
                       data-map-view-option={day.id}
                       onClick={() => focusViewDay(day.id)}
                       className="flex w-full items-center gap-[6px] px-[12px] py-[6px] text-left hover:bg-paper"
@@ -925,8 +858,8 @@ export default function MapPanel({
                         <select
                           data-action="stash-day-select"
                           aria-label="待计划加入哪一天"
-                          value={selectedDayId}
-                          onChange={(event) => setSelectedDayId(event.target.value)}
+                          value={scheduleTargetDayId}
+                          onChange={(event) => setScheduleTargetDayId(event.target.value)}
                           className="ml-auto min-w-0 max-w-[140px] rounded-[4px] border border-line bg-white px-[5px] py-[2px] text-[10px] font-normal text-muted outline-none focus:border-green"
                         >
                           {days.map((day) => (
@@ -959,7 +892,9 @@ export default function MapPanel({
                             }}
                             onSchedule={() => void scheduleStash(item)}
                             scheduleDisabled={
-                              !selectedDayId || !onScheduleStash || schedulingKeys.has(item.id)
+                              !scheduleTargetDayId ||
+                              !onScheduleStash ||
+                              schedulingKeys.has(item.id)
                             }
                           />
                         ))}
@@ -991,7 +926,7 @@ export default function MapPanel({
                               )
                             }
                             scheduleDisabled={
-                              !selectedDayId ||
+                              !scheduleTargetDayId ||
                               !onSchedulePoi ||
                               schedulingKeys.has(poiKey(item.poi))
                             }
@@ -1100,7 +1035,7 @@ export default function MapPanel({
                                 )
                               }
                               scheduleDisabled={
-                                !selectedDayId ||
+                                !scheduleTargetDayId ||
                                 !onSchedulePoi ||
                                 schedulingKeys.has(poiKey(target))
                               }
@@ -1148,8 +1083,8 @@ export default function MapPanel({
                 <select
                   data-action="recommendation-day-select"
                   aria-label="加入哪一天"
-                  value={selectedDayId}
-                  onChange={(event) => setSelectedDayId(event.target.value)}
+                  value={scheduleTargetDayId}
+                  onChange={(event) => setScheduleTargetDayId(event.target.value)}
                   className="min-w-0 flex-1 rounded-[4px] border border-line bg-white px-[5px] py-[3px] text-[10px] text-muted"
                 >
                   {days.map((day) => (
@@ -1169,7 +1104,7 @@ export default function MapPanel({
                   }
                   className="rounded-[4px] bg-green px-[7px] py-[4px] text-[10px] text-white disabled:opacity-40"
                   disabled={
-                    !selectedDayId ||
+                    !scheduleTargetDayId ||
                     (!onSchedulePoi && !(selectedRecommendationStash && onScheduleStash)) ||
                     schedulingKeys.has(
                       selectedRecommendationStash?.id ?? poiKey(selectedRecommendation),

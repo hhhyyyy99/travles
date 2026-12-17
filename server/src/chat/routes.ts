@@ -98,12 +98,19 @@ import { RequestContext } from '@mastra/core/request-context'
 import type { Agent } from '@mastra/core/agent'
 import type { TripRepository } from '../trips/repository.js'
 import type { TripPlanningContext, TripSummary } from '../trips/types.js'
-import { ChatMessageRepository } from './repository.js'
+import type { ChatMessageRepository } from './repository.js'
 import type { AppEnv } from '../app.js'
 import { readJsonBody } from '../http/body.js'
 import type { RoundMetaPayload, RoundWarning } from './round-meta.js'
 import { readRoundFromToolArgs } from './round-meta.js'
-import { createPatchConfirmation, hashTripSnapshot, hashTripSnapshotRows, readTripSnapshotRows, type TripSnapshotRows } from './confirmation.js'
+import { isPatchConfirmation, prepareRoundWrite } from './round-policy.js'
+import {
+  createPatchConfirmation,
+  hashTripSnapshot,
+  hashTripSnapshotRows,
+  readTripSnapshotRows,
+  type TripSnapshotRows,
+} from './confirmation.js'
 import { PROPOSAL_SNAPSHOT_HASH_KEY, PROPOSAL_TRIP_ID_KEY } from '../ai-proposals/tool.js'
 import {
   analyzeItineraryGeography,
@@ -117,11 +124,7 @@ import {
   type ItineraryGeography,
   type TimeConstraintConflict,
 } from './analysis.js'
-import {
-  PATCH_TRIP_ID_KEY,
-  PATCH_TURN_STATE_KEY,
-  createPatchTurnState,
-} from '../trip-patch/tool.js'
+import { PATCH_TRIP_ID_KEY, PATCH_TURN_STATE_KEY } from '../trip-patch/tool.js'
 import { ROUTE_CHECKS_CONTEXT_KEY } from '../recommendations/tool.js'
 import type { DrivingRouteCheck } from '../recommendations/types.js'
 import type { TripPatchRecord, TripPatchStoreDriver } from '../trip-patch/types.js'
@@ -146,9 +149,6 @@ export type ChatRouteOptions = {
   events?: TripEventHub
 }
 
-/** Total `apply_trip_patch` calls allowed per turn (initial + 2 retries). */
-const PATCH_TURN_MAX_ATTEMPTS = 3
-
 export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions): void {
   const { tripRepository, messages, planner } = options
 
@@ -167,9 +167,10 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
 
     let modelConfigured = false
     try {
-      modelConfigured = typeof options.modelConfigured === 'function'
-        ? await options.modelConfigured()
-        : options.modelConfigured
+      modelConfigured =
+        typeof options.modelConfigured === 'function'
+          ? await options.modelConfigured()
+          : options.modelConfigured
     } catch {
       modelConfigured = false
     }
@@ -177,7 +178,8 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
       return c.json(
         {
           error: '模型服务未配置，无法开始对话。',
-          guidance: '请从行程列表进入「AI 接入设置」，保存并测试一套模型配置后重试；若采用环境变量部署，也可配置 AI_BASE_URL / AI_API_KEY / AI_MODEL。',
+          guidance:
+            '请从行程列表进入「AI 接入设置」，保存并测试一套模型配置后重试；若采用环境变量部署，也可配置 AI_BASE_URL / AI_API_KEY / AI_MODEL。',
         },
         503,
       )
@@ -191,22 +193,6 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
     }
 
     const analysis = await analyzeTripTurn(trip, content, options.resolveTripPatchStore)
-    const confirmationRequested = isPatchConfirmation(content)
-    if (confirmationRequested) {
-      const gate = await consumePatchConfirmation(
-        options.resolveTripPatchStore,
-        trip.id,
-        analysis.snapshotHash,
-        content,
-      )
-      if (!gate.ok) return c.json({ error: gate.error, guidance: gate.guidance, code: gate.code }, 409)
-    }
-    const { snapshotHash } = analysis
-    const allowPatchApply =
-      snapshotHash !== null &&
-      analysis.conflicts.length === 0 &&
-      (!analysis.hasExistingPlan || confirmationRequested)
-
     // Start the agent run before committing to SSE so failures at run
     // construction can still fall back to a plain HTTP error.
     let output: Awaited<ReturnType<typeof planner.stream>>
@@ -215,39 +201,19 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
     const requestContext = new RequestContext()
     const routeChecks: DrivingRouteCheck[] = []
     requestContext.set(ROUTE_CHECKS_CONTEXT_KEY, routeChecks)
-    const patchTurn = createPatchTurnState(PATCH_TURN_MAX_ATTEMPTS, allowPatchApply)
-    const staleMessage = '行程或候选池已发生变化，这份影响分析已经过期。'
-    const staleGuidance = '请重新发送规划或修改请求，重新分析后确认。'
-    let staleSnapshot = false
-    let changedSnapshot: { trip: TripSummary; rows: TripSnapshotRows } | undefined
-    if (allowPatchApply) {
-      patchTurn.beforeApply = async (store) => {
-        if (!store.getTripSummary) throw new Error('transactional Trip snapshot unavailable')
-        const currentTrip = await store.getTripSummary(trip.id)
-        const rows = await readTripSnapshotRows(store, trip.id)
-        if (currentTrip && !staleSnapshot && !changedSnapshot &&
-          hashTripSnapshot(currentTrip, rows.days, rows.items, rows.legs, rows.stash) === snapshotHash) return { ok: true }
-
-        if (patchTurn.applied !== null) return { ok: false, code: 'invalid', error: staleMessage }
-        patchTurn.allowApply = false
-        if (confirmationRequested || !currentTrip) {
-          staleSnapshot = true
-          return { ok: false, code: 'invalid', error: `${staleMessage}${staleGuidance}` }
-        }
-
-        // A concurrent edit invalidated the snapshot that allowed this first write.
-        changedSnapshot ??= { trip: currentTrip, rows }
-        requestContext.delete(PROPOSAL_SNAPSHOT_HASH_KEY)
-        patchTurn.blockedBeforeConfirmation = true
-        const { title, startDate, endDate } = changedSnapshot.trip
-        return {
-          ok: false,
-          code: 'invalid',
-          error: '行程或候选池已发生变化，本轮未写入。请调用 read_trip_snapshot 重新分析当前安排，再调用 emit_round_meta 输出 patch-explain 和确认选项。等待用户确认，勿重试写入。' +
-            ` 当前行程资料：${JSON.stringify({ title, startDate, endDate })}`,
-        }
-      }
+    const writePolicy = await prepareRoundWrite({
+      tripId: trip.id,
+      content,
+      analysis,
+      resolveStore: options.resolveTripPatchStore,
+      invalidateReadSnapshot: () => requestContext.delete(PROPOSAL_SNAPSHOT_HASH_KEY),
+    })
+    if (!writePolicy.ok) {
+      const { error, guidance, code } = writePolicy
+      return c.json({ error, guidance, code }, 409)
     }
+    const { confirmationRequested, allowPatchApply, patchTurn, staleMessage, staleGuidance } =
+      writePolicy
     requestContext.set(PATCH_TRIP_ID_KEY, trip.id)
     requestContext.set(PATCH_TURN_STATE_KEY, patchTurn)
     // Ticket 13's read_trip_snapshot tool uses the proposal context key. Set
@@ -255,15 +221,18 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
     // without introducing a second snapshot implementation.
     requestContext.set(PROPOSAL_TRIP_ID_KEY, trip.id)
     try {
-      output = await planner.stream(buildPlannerPrompt(content, analysis, allowPatchApply, confirmationRequested), {
-        ...(options.memoryConfigured
-          ? { memory: { thread: `trip-${trip.id}`, resource: trip.id } }
-          : {}),
-        requestContext,
-        // Ticket 07: tool call first, prose after; ticket 08: leave loop
-        // budget for patch validation retries (tool calls, then final prose).
-        maxSteps: 8,
-      })
+      output = await planner.stream(
+        buildPlannerPrompt(content, analysis, allowPatchApply, confirmationRequested),
+        {
+          ...(options.memoryConfigured
+            ? { memory: { thread: `trip-${trip.id}`, resource: trip.id } }
+            : {}),
+          requestContext,
+          // Ticket 07: tool call first, prose after; ticket 08: leave loop
+          // budget for patch validation retries (tool calls, then final prose).
+          maxSteps: 8,
+        },
+      )
     } catch {
       return c.json(
         {
@@ -291,14 +260,19 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
 
       const writeStart = async (): Promise<void> => {
         started = true
-        const startRound = changedSnapshot ? 'patch-explain' : round ?? (forcedPatchExplain ? 'patch-explain' : 'qa')
+        const startRound = writePolicy.changedSnapshot
+          ? 'patch-explain'
+          : (round ?? (forcedPatchExplain ? 'patch-explain' : 'qa'))
         await stream.writeSSE({ event: 'start', data: JSON.stringify({ round: startRound }) })
         if (analysis.conflicts.length > 0) {
           const warningText = analysis.conflicts
             .map((conflict) => `⚠️ ${conflict.message} ${conflict.suggestion}`)
             .join('\n')
           full += `${warningText}\n`
-          await stream.writeSSE({ event: 'delta', data: JSON.stringify({ text: `${warningText}\n` }) })
+          await stream.writeSSE({
+            event: 'delta',
+            data: JSON.stringify({ text: `${warningText}\n` }),
+          })
         }
       }
 
@@ -325,7 +299,8 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
             continue
           }
           if (type === 'tool-result') {
-            const payload = (chunk as { payload?: { toolName?: unknown; result?: unknown } }).payload
+            const payload = (chunk as { payload?: { toolName?: unknown; result?: unknown } })
+              .payload
             if (payload?.toolName !== 'emit_round_meta') continue
             // (apply_trip_patch results are read from the turn state below —
             // they already did their server-side write when they got here.)
@@ -338,7 +313,8 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
           }
           if (type === 'error') {
             failed = true
-            streamError = (chunk as { payload?: { error?: unknown } }).payload?.error ?? 'unknown stream error'
+            streamError =
+              (chunk as { payload?: { error?: unknown } }).payload?.error ?? 'unknown stream error'
             break
           }
         }
@@ -347,16 +323,23 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
         streamError = error
       }
       if (!started) await writeStart()
-      if (staleSnapshot && patchTurn.applied === null) {
+      if (writePolicy.staleSnapshot && patchTurn.applied === null) {
         await stream.writeSSE({
           event: 'error',
-          data: JSON.stringify({ code: 'confirmation_stale', message: staleMessage, guidance: staleGuidance }),
+          data: JSON.stringify({
+            code: 'confirmation_stale',
+            message: staleMessage,
+            guidance: staleGuidance,
+          }),
         })
         await stream.writeSSE({ event: 'close', data: '{}' })
         return
       }
       if (failed) {
-        await stream.writeSSE({ event: 'error', data: JSON.stringify(classifyModelError(streamError)) })
+        await stream.writeSSE({
+          event: 'error',
+          data: JSON.stringify(classifyModelError(streamError)),
+        })
         await stream.writeSSE({ event: 'close', data: '{}' })
         return
       }
@@ -365,13 +348,17 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
       // error the same as a thrown one (and never persist a failed turn).
       if (!failed && output.error) {
         failed = true
-        await stream.writeSSE({ event: 'error', data: JSON.stringify(classifyModelError(output.error)) })
+        await stream.writeSSE({
+          event: 'error',
+          data: JSON.stringify(classifyModelError(output.error)),
+        })
       }
       if (failed) {
         await stream.writeSSE({ event: 'close', data: '{}' })
         return
       }
 
+      const { changedSnapshot } = writePolicy
       const refreshedAnalysis = changedSnapshot
         ? analyzeTripSnapshot(changedSnapshot.trip, content, changedSnapshot.rows)
         : null
@@ -379,12 +366,17 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
       let refreshedExplanation = false
       if (changedSnapshot && patchTurn.applied === null) {
         // Only use a new explanation based on the same rows that stopped the write.
-        refreshedExplanation = meta?.round === 'patch-explain' &&
-          requestContext.get(PROPOSAL_SNAPSHOT_HASH_KEY) === hashTripSnapshotRows(changedSnapshot.rows)
-        meta = refreshedExplanation && meta
-          ? { ...meta, chips: meta.chips?.filter(({ value }) => isPatchConfirmation(value)) }
-          : null
-        const guidance = refreshedExplanation ? '请查看最新的影响分析后确认。' : '请重新发送规划请求，以便分析最新安排。'
+        refreshedExplanation =
+          meta?.round === 'patch-explain' &&
+          requestContext.get(PROPOSAL_SNAPSHOT_HASH_KEY) ===
+            hashTripSnapshotRows(changedSnapshot.rows)
+        meta =
+          refreshedExplanation && meta
+            ? { ...meta, chips: meta.chips?.filter(({ value }) => isPatchConfirmation(value)) }
+            : null
+        const guidance = refreshedExplanation
+          ? '请查看最新的影响分析后确认。'
+          : '请重新发送规划请求，以便分析最新安排。'
         const notice = `${full === '' ? '' : '\n\n'}规划期间行程或候选池发生了变化，本轮未写入。${guidance}`
         full += notice
         await stream.writeSSE({ event: 'delta', data: JSON.stringify({ text: notice }) })
@@ -402,10 +394,13 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
         : routeChecks
       const replacedRouteKeys = new Set(applicableRouteChecks.map(({ routeKey }) => routeKey))
       const boundaryWarnings = dedupeWarnings([
-        ...geography.warnings.flatMap(({ routeKey, value }) => routeKey && replacedRouteKeys.has(routeKey) ? [] : [value]),
+        ...geography.warnings.flatMap(({ routeKey, value }) =>
+          routeKey && replacedRouteKeys.has(routeKey) ? [] : [value],
+        ),
         ...finalAnalysis.conflicts.map(conflictToWarning),
       ])
-      const mustExplainPatch = forcedPatchExplain || patchTurn.blockedBeforeConfirmation || round === 'patch-explain'
+      const mustExplainPatch =
+        forcedPatchExplain || patchTurn.blockedBeforeConfirmation || round === 'patch-explain'
       const shouldSaveConfirmation =
         (finalAnalysis.hasExistingPlan || refreshedExplanation) &&
         !confirmationRequested &&
@@ -415,15 +410,22 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
         (!changedSnapshot || refreshedExplanation) &&
         finalAnalysis.snapshotHash !== null
       if (boundaryWarnings.length > 0 || mustExplainPatch) {
-        const nextRound = mustExplainPatch ? 'patch-explain' : round ?? 'qa'
+        const nextRound = mustExplainPatch ? 'patch-explain' : (round ?? 'qa')
         const current = meta ?? { round: nextRound }
         meta = {
           ...current,
           round: nextRound,
           ...(finalAnalysis.conflicts.length > 0
-            ? { conflicts: dedupeStrings([...(current.conflicts ?? []), ...finalAnalysis.conflicts.map((conflict) => conflict.message)]) }
+            ? {
+                conflicts: dedupeStrings([
+                  ...(current.conflicts ?? []),
+                  ...finalAnalysis.conflicts.map((conflict) => conflict.message),
+                ]),
+              }
             : {}),
-          ...(nextRound === 'patch-explain' && (!changedSnapshot || refreshedExplanation) && !current.chips?.length
+          ...(nextRound === 'patch-explain' &&
+          (!changedSnapshot || refreshedExplanation) &&
+          !current.chips?.length
             ? {
                 chips: [
                   {
@@ -436,9 +438,17 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
         }
       }
 
-      const { warnings: legacyWarnings = [], geographicFactCheck: modelChecks = [], ...current } = meta ?? { round: round ?? 'qa' }
+      const {
+        warnings: legacyWarnings = [],
+        geographicFactCheck: modelChecks = [],
+        ...current
+      } = meta ?? { round: round ?? 'qa' }
       // Model summaries carry names only, so they cannot establish that a drive survived a patch.
-      const geographicFactCheck = mergeGeographicChecks(geography.checks, itineraryChanged ? [] : modelChecks, applicableRouteChecks)
+      const geographicFactCheck = mergeGeographicChecks(
+        geography.checks,
+        itineraryChanged ? [] : modelChecks,
+        applicableRouteChecks,
+      )
       if (meta !== null || geographicFactCheck.length > 0 || boundaryWarnings.length > 0) {
         const warnings = dedupeWarnings([
           ...(itineraryChanged
@@ -483,13 +493,16 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
         return
       }
 
-      const completedRound = patchTurn.applied !== null ? 'plan' : changedSnapshot ? 'patch-explain' : round ?? 'qa'
+      const completedRound =
+        patchTurn.applied !== null ? 'plan' : changedSnapshot ? 'patch-explain' : (round ?? 'qa')
       if (completedRound === 'qa' || completedRound === 'plan') {
         const current = meta ?? { round: completedRound }
         meta = {
           ...current,
           round: completedRound,
-          ...(current.chips && current.chips.length > 0 ? {} : { chips: nextStepChips(completedRound) }),
+          ...(current.chips && current.chips.length > 0
+            ? {}
+            : { chips: nextStepChips(completedRound) }),
         }
       }
 
@@ -539,11 +552,16 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
         try {
           const store = await options.resolveTripPatchStore?.()
           if (!store) throw new Error('patch confirmation store unavailable')
-          const choices = (meta?.chips ?? []).map((chip) => chip.value).filter((value) => value.trim() !== '')
+          const choices = (meta?.chips ?? [])
+            .map((chip) => chip.value)
+            .filter((value) => value.trim() !== '')
           const fallback = '确认方案：按刚才的影响分析执行重排'
           await store.savePatchConfirmation(
             tripId,
-            createPatchConfirmation(finalAnalysis.snapshotHash!, choices.length > 0 ? choices : [fallback]),
+            createPatchConfirmation(
+              finalAnalysis.snapshotHash!,
+              choices.length > 0 ? choices : [fallback],
+            ),
           )
         } catch {
           await stream.writeSSE({
@@ -561,7 +579,10 @@ export function registerChatRoutes(app: Hono<AppEnv>, options: ChatRouteOptions)
 
       await stream.writeSSE({
         event: 'done',
-        data: JSON.stringify({ userMessage: userSaved.message, assistantMessage: assistantSaved.message }),
+        data: JSON.stringify({
+          userMessage: userSaved.message,
+          assistantMessage: assistantSaved.message,
+        }),
       })
       options.events?.publish(tripId, 'chat', 'message_created')
     })
@@ -606,10 +627,16 @@ async function analyzeTripTurn(
   }
 }
 
-function analyzeTripSnapshot(trip: TripSummary, content: string, { days, items, legs, stash }: TripSnapshotRows): TripTurnAnalysis {
+function analyzeTripSnapshot(
+  trip: TripSummary,
+  content: string,
+  { days, items, legs, stash }: TripSnapshotRows,
+): TripTurnAnalysis {
   // A newly created trip may carry placeholder dates. Compare them only once a Day exists.
   const hasDays = days.some((row) => typeof row?.id === 'string' && row.id !== '')
-  const conflicts = isScheduleRequest(content) ? detectTimeConstraintConflicts(content, hasDays ? trip : undefined) : []
+  const conflicts = isScheduleRequest(content)
+    ? detectTimeConstraintConflicts(content, hasDays ? trip : undefined)
+    : []
   return {
     hasExistingPlan: days.length > 0 || items.length > 0 || legs.length > 0 || stash.length > 0,
     isModification: isModificationRequest(content),
@@ -635,7 +662,12 @@ async function readAppliedGeography(
   }
 }
 
-function buildPlannerPrompt(content: string, analysis: TripTurnAnalysis, allowPatchApply: boolean, confirmationRequested: boolean): string {
+function buildPlannerPrompt(
+  content: string,
+  analysis: TripTurnAnalysis,
+  allowPatchApply: boolean,
+  confirmationRequested: boolean,
+): string {
   const parts = [content]
   if (analysis.planningContext) {
     const context = analysis.planningContext
@@ -649,7 +681,9 @@ function buildPlannerPrompt(content: string, analysis: TripTurnAnalysis, allowPa
     )
   }
   if (analysis.geography.warnings.length > 0) {
-    parts.push('\n[路线警示]\n当前行程有超过 6 小时的驾驶段，请在 AI 回复中给出拆分、休息或中途过夜建议。')
+    parts.push(
+      '\n[路线警示]\n当前行程有超过 6 小时的驾驶段，请在 AI 回复中给出拆分、休息或中途过夜建议。',
+    )
   }
   if (!allowPatchApply && analysis.isModification && analysis.hasExistingPlan) {
     parts.push(
@@ -662,14 +696,11 @@ function buildPlannerPrompt(content: string, analysis: TripTurnAnalysis, allowPa
     )
   }
   if (analysis.storeReadFailed) {
-    parts.push('\n[行程状态暂不可读]\n暂时无法读取既有行程，本轮不要调用 apply_trip_patch；请先告知用户稍后重试。')
+    parts.push(
+      '\n[行程状态暂不可读]\n暂时无法读取既有行程，本轮不要调用 apply_trip_patch；请先告知用户稍后重试。',
+    )
   }
   return parts.join('\n')
-}
-
-function isPatchConfirmation(content: string): boolean {
-  const text = content.trim()
-  return /确认方案|确认并执行|按这个(?:方案)?(?:重排|执行)|就按.*(?:重排|调整|执行)|同意.*(?:重排|调整|执行)/.test(text)
 }
 
 function nextStepChips(round: 'qa' | 'plan'): { label: string; value: string }[] {
@@ -682,81 +713,6 @@ function nextStepChips(round: 'qa' | 'plan'): { label: string; value: string }[]
         { label: '继续完善行程', value: '继续完善行程' },
         { label: '查看路线', value: '查看路线' },
       ]
-}
-
-type ConfirmationGateResult =
-  | { ok: true }
-  | { ok: false; code: 'confirmation_required' | 'confirmation_invalid' | 'confirmation_stale' | 'storage'; error: string; guidance: string }
-
-/** Require an exact, one-use chip from the current itinerary snapshot. */
-async function consumePatchConfirmation(
-  resolveStore: (() => Promise<TripPatchStoreDriver>) | undefined,
-  tripId: string,
-  currentSnapshotHash: string | null,
-  content: string,
-): Promise<ConfirmationGateResult> {
-  if (!resolveStore || currentSnapshotHash === null) {
-    return {
-      ok: false,
-      code: 'storage',
-      error: '暂时无法验证这项修改确认。',
-      guidance: '请稍后重新发送修改请求，让 AI 重新分析当前行程。',
-    }
-  }
-
-  let store: TripPatchStoreDriver
-  let pending: Awaited<ReturnType<TripPatchStoreDriver['getPatchConfirmation']>>
-  try {
-    store = await resolveStore()
-    pending = await store.getPatchConfirmation(tripId)
-  } catch {
-    return {
-      ok: false,
-      code: 'storage',
-      error: '暂时无法读取修改确认。',
-      guidance: '请稍后重新发送修改请求，让 AI 重新分析当前行程。',
-    }
-  }
-  if (pending === null) {
-    return {
-      ok: false,
-      code: 'confirmation_required',
-      error: '没有可确认的修改方案，或这项方案已经使用过。',
-      guidance: '请先描述要修改的内容，让 AI 分析影响后再点击最新的确认选项。',
-    }
-  }
-  if (!pending.choices.includes(content.trim())) {
-    return {
-      ok: false,
-      code: 'confirmation_invalid',
-      error: '确认内容与当前修改方案不匹配。',
-      guidance: '请点击当前对话中最新的确认选项；如果行程刚发生变化，请重新发起修改分析。',
-    }
-  }
-  if (pending.snapshotHash !== currentSnapshotHash) {
-    return {
-      ok: false,
-      code: 'confirmation_stale',
-      error: '行程已发生变化，这份影响分析已经过期。',
-      guidance: '请重新发送修改请求，让 AI 基于最新行程分析影响。',
-    }
-  }
-  try {
-    if (await store.consumePatchConfirmation(tripId, pending.token, currentSnapshotHash)) return { ok: true }
-  } catch {
-    return {
-      ok: false,
-      code: 'storage',
-      error: '修改确认保存失败。',
-      guidance: '请稍后重新发送修改请求，让 AI 重新分析当前行程。',
-    }
-  }
-  return {
-    ok: false,
-    code: 'confirmation_required',
-    error: '这项修改确认已经使用过或已失效。',
-    guidance: '请重新发起修改分析后再选择方案。',
-  }
 }
 
 function conflictToWarning(conflict: TimeConstraintConflict): RoundWarning {
@@ -796,7 +752,11 @@ export function classifyModelError(error: unknown): {
       : undefined
   const numericStatus = typeof status === 'number' ? status : Number.NaN
 
-  if (numericStatus === 401 || numericStatus === 403 || /\b40[13]\b|unauthorized|api key|鉴权/i.test(raw)) {
+  if (
+    numericStatus === 401 ||
+    numericStatus === 403 ||
+    /\b40[13]\b|unauthorized|api key|鉴权/i.test(raw)
+  ) {
     return {
       code: 'model_auth',
       message: '模型服务鉴权失败，请检查 API Key 是否正确。',

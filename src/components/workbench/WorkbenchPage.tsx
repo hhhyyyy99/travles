@@ -29,23 +29,24 @@ import {
   applyItemPatch,
   applyItemRemove,
   applyItemReplace,
+  tempItemId,
+} from '../../domain/activityLayout'
+import {
   copyWorkbenchItem,
   createWorkbenchDay,
   createWorkbenchItem,
   deleteWorkbenchDay,
   deleteWorkbenchItem,
-  fetchTripCanvas,
   moveWorkbenchItem,
   refreshWorkbenchLegs,
-  tempItemId,
+  scheduleWorkbenchStashItem,
   updateWorkbenchDay,
   updateWorkbenchItem,
   type TripCanvasData,
-  type WorkbenchDay,
-  type WorkbenchItem,
   type WorkbenchItemCreateInput,
   type WorkbenchItemPatch,
-} from '../../domain/workbench'
+} from '../../domain/workbenchApi'
+import type { ActivityItem, Day } from '@hailar/domain'
 import type { ChatPoiLink } from '../../domain/chat'
 import {
   applyAiProposal,
@@ -54,7 +55,7 @@ import {
   type AiProposalState,
   type ProposalRequest,
 } from '../../domain/aiProposals'
-import { subscribeTripEvents } from '../../domain/tripEvents'
+import { useTripCanvas } from '../../hooks/useTripCanvas'
 import { AI_WIDTH_MAX, AI_WIDTH_MIN } from '../../domain/workbenchLayout'
 import type { WorkbenchView } from '../../domain/workbenchLayout'
 import { useWorkbenchLayout } from '../../hooks/useWorkbenchLayout'
@@ -72,17 +73,11 @@ import ToolsPanel from './ToolsPanel'
 import {
   recommendationCardInput,
   stashCardInput,
-  removeFromStash,
   type RecommendationPoi,
   type StashItem,
 } from '../../domain/recommendations'
 import { usePrint } from '../../hooks/usePrint'
 import WorkbenchPrintSheet, { type WorkbenchPrintSheetHandle } from './WorkbenchPrintSheet'
-
-type LoadState =
-  | { status: 'loading' }
-  | { status: 'error'; error: string }
-  | { status: 'ready'; data: TripCanvasData }
 
 type MobilePane = 'chat' | 'canvas' | 'map'
 
@@ -95,7 +90,15 @@ export default function WorkbenchPage({
   onBack: () => void
   initialPrompt?: string
 }) {
-  const [state, setState] = useState<LoadState>({ status: 'loading' })
+  const {
+    state,
+    setState,
+    confirmedCanvas,
+    canvasSyncing,
+    reloadCanvas,
+    beginCanvasWrite,
+    preparePrintCanvas,
+  } = useTripCanvas(tripId)
   const routeRefreshSequence = useRef(0)
   const routeRefreshInFlight = useRef<Promise<void> | null>(null)
   const routeRefreshQueued = useRef(false)
@@ -107,7 +110,7 @@ export default function WorkbenchPage({
   const { layout, toggle, resizeAi, setView } = useWorkbenchLayout(tripId)
   const { open: toolsOpen, toggle: toggleTools, close: closeTools } = useToolsPanel(tripId)
   const [actionError, setActionError] = useState('')
-  const [pendingDelete, setPendingDelete] = useState<WorkbenchDay | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<Day | null>(null)
   const [stayEditorOpen, setStayEditorOpen] = useState(false)
   // Ticket 07: POI focus target raised by the chat panel's inline POI links.
   // The map panel receives it as a prop and centers/opens the POI detail;
@@ -121,8 +124,8 @@ export default function WorkbenchPage({
   const [proposalState, setProposalState] = useState<AiProposalState>({ status: 'idle' })
   const [compactViewport, setCompactViewport] = useState(false)
   const [mobilePane, setMobilePane] = useState<MobilePane>('canvas')
-  const [canvasSyncing, setCanvasSyncing] = useState(false)
   const [pendingMutationCount, setPendingMutationCount] = useState(0)
+  const [stashRevision, setStashRevision] = useState(0)
   const [lastScheduledStash, setLastScheduledStash] = useState<{ id: string; seq: number } | null>(
     null,
   )
@@ -130,12 +133,6 @@ export default function WorkbenchPage({
   const print = usePrint()
   const printSheetRef = useRef<WorkbenchPrintSheetHandle>(null)
   const isBusy = canvasSyncing || pendingMutationCount > 0
-  // Ignore a canvas response that started before a newer read or local write.
-  // SSE invalidation is asynchronous, so an older response could otherwise
-  // overwrite an optimistic card edit after it has settled.
-  const canvasReadSeqRef = useRef(0)
-  const localWriteEpochRef = useRef(0)
-
   // Latest ready data for async handlers (avoids stale-closure rollbacks).
   const readyData = state.status === 'ready' ? state.data : null
   const dataRef = useRef<TripCanvasData | null>(readyData)
@@ -143,25 +140,12 @@ export default function WorkbenchPage({
 
   useEffect(() => {
     routeRefreshSequence.current += 1
-    let cancelled = false
-    setState({ status: 'loading' })
     setActionError('')
     setSelectedItemId(null)
     setProposalState({ status: 'idle' })
-    const requestSeq = ++canvasReadSeqRef.current
-    const writeEpoch = localWriteEpochRef.current
-    void fetchTripCanvas(tripId).then((result) => {
-      if (
-        cancelled ||
-        requestSeq !== canvasReadSeqRef.current ||
-        writeEpoch !== localWriteEpochRef.current
-      )
-        return
-      if (result.ok) setState({ status: 'ready', data: result.data })
-      else setState({ status: 'error', error: result.error })
-    })
     return () => {
-      cancelled = true
+      routeRefreshSequence.current += 1
+      routeRefreshQueued.current = false
     }
   }, [tripId])
 
@@ -176,59 +160,8 @@ export default function WorkbenchPage({
     return () => media.removeEventListener?.('change', sync)
   }, [])
 
-  // Any committed write from another tab/process instance invalidates the
-  // current projection. A fresh canvas read keeps cards, legs, and the trip
-  // badge on one authoritative snapshot.
-  useEffect(() => {
-    let active = true
-    const unsubscribe = subscribeTripEvents(tripId, {
-      onUpdate: (event) => {
-        if (!active || (event.kind !== 'canvas' && event.kind !== 'trip')) return
-        setCanvasSyncing(true)
-        const requestSeq = ++canvasReadSeqRef.current
-        const writeEpoch = localWriteEpochRef.current
-        void fetchTripCanvas(tripId)
-          .then((result) => {
-            if (
-              !active ||
-              requestSeq !== canvasReadSeqRef.current ||
-              writeEpoch !== localWriteEpochRef.current
-            )
-              return
-            if (result.ok) setState({ status: 'ready', data: result.data })
-          })
-          .finally(() => {
-            if (active && requestSeq === canvasReadSeqRef.current) setCanvasSyncing(false)
-          })
-      },
-      onReconnect: () => {
-        if (!active) return
-        setCanvasSyncing(true)
-        const requestSeq = ++canvasReadSeqRef.current
-        const writeEpoch = localWriteEpochRef.current
-        void fetchTripCanvas(tripId)
-          .then((result) => {
-            if (
-              !active ||
-              requestSeq !== canvasReadSeqRef.current ||
-              writeEpoch !== localWriteEpochRef.current
-            )
-              return
-            if (result.ok) setState({ status: 'ready', data: result.data })
-          })
-          .finally(() => {
-            if (active && requestSeq === canvasReadSeqRef.current) setCanvasSyncing(false)
-          })
-      },
-    })
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [tripId])
-
   /** Local day-list patch on the ready state (no-op when not ready). */
-  const patchDays = (update: (days: WorkbenchDay[]) => WorkbenchDay[]) => {
+  const patchDays = (update: (days: Day[]) => Day[]) => {
     setState((prev) =>
       prev.status === 'ready'
         ? { ...prev, data: { ...prev.data, days: update(prev.data.days) } }
@@ -277,31 +210,16 @@ export default function WorkbenchPage({
   // The chat panel calls this when an `applied_patch` SSE event arrives: the
   // trip changed server-side, so refetch /canvas and reproject all columns.
   const handleTripPatched = () => {
-    setCanvasSyncing(true)
-    const requestSeq = ++canvasReadSeqRef.current
-    const writeEpoch = localWriteEpochRef.current
-    void fetchTripCanvas(tripId)
-      .then((result) => {
-        if (requestSeq !== canvasReadSeqRef.current || writeEpoch !== localWriteEpochRef.current)
-          return
-        if (result.ok) {
-          setState({ status: 'ready', data: result.data })
-          requestRouteRefresh()
-        }
-        // Refetch failures keep the current canvas — the chat card still reports
-        // the write; a later event or manual refresh recovers.
-      })
-      .finally(() => {
-        if (requestSeq === canvasReadSeqRef.current) setCanvasSyncing(false)
-      })
+    void reloadCanvas({ reason: 'ai-patch', onAccepted: requestRouteRefresh })
   }
 
   const withPendingMutation = async <T,>(task: () => Promise<T>): Promise<T> => {
-    localWriteEpochRef.current += 1
+    const finishCanvasWrite = beginCanvasWrite()
     setPendingMutationCount((count) => count + 1)
     try {
       return await task()
     } finally {
+      finishCanvasWrite()
       setPendingMutationCount((count) => Math.max(0, count - 1))
     }
   }
@@ -376,7 +294,7 @@ export default function WorkbenchPage({
     })
 
   /** Optimistic day delete; restores the whole day (with its cards) on failure. */
-  const handleDeleteDay = (day: WorkbenchDay) => setPendingDelete(day)
+  const handleDeleteDay = (day: Day) => setPendingDelete(day)
 
   const confirmDeleteDay = () =>
     withPendingMutation(async () => {
@@ -429,7 +347,7 @@ export default function WorkbenchPage({
     return result.data
   }
 
-  const findItem = (days: WorkbenchDay[], itemId: string): WorkbenchItem | undefined =>
+  const findItem = (days: Day[], itemId: string): ActivityItem | undefined =>
     days.flatMap((day) => day.items).find((item) => item.id === itemId)
 
   const handleMoveItem = (itemId: string, toDayId: string, toIndex: number) =>
@@ -451,7 +369,7 @@ export default function WorkbenchPage({
       const snapshot = dataRef.current
       const source = snapshot ? findItem(snapshot.days, itemId) : undefined
       if (!source) return null
-      const temp: WorkbenchItem = {
+      const temp: ActivityItem = {
         ...source,
         id: tempItemId('pending-copy'),
         dayId: toDayId,
@@ -469,11 +387,11 @@ export default function WorkbenchPage({
       )
     })
 
-  const handleCreateCard = (input: WorkbenchItemCreateInput): Promise<WorkbenchItem | null> =>
+  const handleCreateCard = (input: WorkbenchItemCreateInput): Promise<ActivityItem | null> =>
     withPendingMutation(async () => {
       const snapshot = dataRef.current
       setAddCardDay(null)
-      const temp: WorkbenchItem = {
+      const temp: ActivityItem = {
         id: tempItemId('pending-add'),
         dayId: input.dayId,
         order: 0,
@@ -498,34 +416,55 @@ export default function WorkbenchPage({
       return result?.item ?? null
     })
 
-  /** Manual scheduling retains the existing two-request compensation flow. */
-  const scheduleCard = async (
+  const scheduleSavedCandidate = (
+    stashId: string,
     input: WorkbenchItemCreateInput,
-    stashId?: string,
-  ): Promise<boolean> => {
-    const created = await handleCreateCard(input)
-    if (!created || !stashId) return created !== null
-    const removed = await removeFromStash(tripId, stashId)
-    if (!removed.ok) {
-      setActionError(removed.error)
-      // The card write already succeeded, but the stash delete did not. Try
-      // to undo the card so a retry cannot create a duplicate scheduled item.
-      const deleted = await deleteWorkbenchItem(tripId, created.id)
-      if (deleted.ok) {
-        patchDays((days) => applyItemRemove(days, created.id))
-        patchLegs(deleted.data.legs)
-        requestRouteRefresh()
-      } else {
-        // If the compensating delete also failed, reload the authoritative
-        // canvas so the optimistic view cannot diverge from the server.
-        void fetchTripCanvas(tripId).then((result) => {
-          if (result.ok) setState({ status: 'ready', data: result.data })
-        })
+  ): Promise<boolean> =>
+    withPendingMutation(async () => {
+      const { dayId, index } = input
+      const temporaryId = tempItemId('pending-stash')
+      const temp: ActivityItem = {
+        id: temporaryId,
+        dayId,
+        order: 0,
+        title: input.title,
+        type: input.type ?? 'other',
+        ...readActivityItemMetadata(input),
+        note: input.note ?? '',
+        poi: input.poi ?? null,
+        images: input.images ?? [],
+        pending: true,
       }
-      return false
-    }
-    setLastScheduledStash({ id: stashId, seq: ++scheduledStashSeqRef.current })
-    return true
+      setActionError('')
+      patchDays((days) => applyItemInsert(days, temp, dayId, index))
+      const result = await scheduleWorkbenchStashItem(tripId, stashId, { dayId, index })
+      if (!result.ok) {
+        // Only remove this operation's optimistic card. The server may already
+        // have committed, so refresh both views when pending writes settle.
+        patchDays((days) => applyItemRemove(days, temporaryId))
+        setActionError(result.error)
+        void reloadCanvas({
+          reason: 'reconcile',
+          onSettled: () => setStashRevision((revision) => revision + 1),
+        })
+        return false
+      }
+      patchDays((days) => applyItemReplace(days, temporaryId, result.data.item))
+      patchLegs(result.data.legs)
+      requestRouteRefresh()
+      setLastScheduledStash({ id: stashId, seq: ++scheduledStashSeqRef.current })
+      return true
+    })
+
+  const handleScheduleStash = (
+    stash: StashItem,
+    dayId?: string,
+    index?: number,
+  ): Promise<boolean> => {
+    const targetDayId = dayId ?? dataRef.current?.days[0]?.id
+    return targetDayId
+      ? scheduleSavedCandidate(stash.id, stashCardInput(stash, targetDayId, index))
+      : Promise.resolve(false)
   }
 
   const handleSchedulePoi = async (
@@ -535,18 +474,13 @@ export default function WorkbenchPage({
     index?: number,
   ): Promise<boolean> => {
     const targetDayId = dayId ?? dataRef.current?.days[0]?.id
-    return targetDayId
-      ? scheduleCard(recommendationCardInput(poi, targetDayId, index), stashId)
-      : false
-  }
-
-  const handleScheduleStash = async (
-    item: StashItem,
-    dayId?: string,
-    index?: number,
-  ): Promise<boolean> => {
-    const targetDayId = dayId ?? dataRef.current?.days[0]?.id
-    return targetDayId ? scheduleCard(stashCardInput(item, targetDayId, index), item.id) : false
+    if (!targetDayId) return false
+    const input = recommendationCardInput(poi, targetDayId, index)
+    // The input represents the optimistic card for a saved candidate. The
+    // schedule endpoint always persists the authoritative row on the server.
+    return stashId
+      ? scheduleSavedCandidate(stashId, input)
+      : (await handleCreateCard(input)) !== null
   }
 
   const handleDeleteItem = (itemId: string) =>
@@ -607,9 +541,7 @@ export default function WorkbenchPage({
   const canvasVisible = compactViewport ? mobilePane === 'canvas' : !layout.canvasCollapsed
   const mapVisible = compactViewport ? mobilePane === 'map' : !layout.mapCollapsed
   const printCurrentTrip = () => {
-    const refresh = printSheetRef.current?.refresh()
-    if (refresh) void refresh.then(() => print())
-    else print()
+    void printSheetRef.current?.printCurrentSnapshot()
   }
   const plannerInitialPrompt =
     initialPrompt ??
@@ -837,6 +769,7 @@ export default function WorkbenchPage({
                 onSchedulePoi={handleSchedulePoi}
                 onScheduleStash={handleScheduleStash}
                 lastScheduledStash={lastScheduledStash}
+                stashRevision={stashRevision}
                 syncing={isBusy}
               />
             </div>
@@ -876,12 +809,13 @@ export default function WorkbenchPage({
           onCancel={() => setPendingDelete(null)}
         />
       </div>
-      {state.status === 'ready' && (
+      {state.status === 'ready' && confirmedCanvas && (
         <WorkbenchPrintSheet
           ref={printSheetRef}
           trip={state.data.trip}
-          days={state.data.days}
-          legs={state.data.legs}
+          confirmedCanvas={confirmedCanvas}
+          prepareCanvas={preparePrintCanvas}
+          onPrint={print}
         />
       )}
       {state.status === 'ready' && stayEditorOpen && (

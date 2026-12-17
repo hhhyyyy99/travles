@@ -322,14 +322,35 @@ async function openWorkbench({ searchResults = [recAttraction], stashTitle } = {
             favorites: state.favorites,
           })
         }
+        if (path.endsWith('/favorites') && request.method() === 'POST') {
+          const { poi } = request.postDataJSON()
+          const favorite = { id: 'favorite-live', poi, createdAt: '2026-10-01T00:00:00Z' }
+          state.favorites.push(favorite)
+          return json(route, 201, { favorite })
+        }
         if (path.includes('/stash/') && request.method() === 'DELETE') {
           const stashId = path.split('/').pop()
           state.stash = state.stash.filter((entry) => entry.id !== stashId)
           return json(route, 200, { ok: true })
         }
-        if (path.endsWith('/items') && request.method() === 'POST') {
-          const body = request.postDataJSON()
+        const stashSchedule = /\/stash\/([^/]+)\/schedule$/.exec(path)
+        if ((path.endsWith('/items') || stashSchedule) && request.method() === 'POST') {
+          let body = request.postDataJSON()
           const day = state.days.find((candidate) => candidate.id === body.dayId)
+          if (!day) return json(route, 404, { error: '日程不存在' })
+          const stashId = stashSchedule && decodeURIComponent(stashSchedule[1])
+          if (stashId) {
+            const stash = state.stash.find((candidate) => candidate.id === stashId)
+            if (!stash) return json(route, 404, { error: '待计划项不存在' })
+            body = {
+              ...body,
+              type: stash.poi?.type ?? 'other',
+              title: stash.title ?? stash.poi?.name,
+              note: stash.note ?? stash.poi?.address ?? '',
+              poi: stash.poi,
+              images: stash.poi?.images ?? [],
+            }
+          }
           const item = {
             id: `item-created-${nextId++}`,
             dayId: body.dayId,
@@ -346,6 +367,7 @@ async function openWorkbench({ searchResults = [recAttraction], stashTitle } = {
           day.items.forEach((entry, idx) => {
             entry.order = idx
           })
+          if (stashId) state.stash = state.stash.filter((entry) => entry.id !== stashId)
           return json(route, 201, { item, legs: state.legs })
         }
         return json(route, 404, { error: '未处理请求' })
@@ -644,4 +666,29 @@ test('stash marker detail card displays custom stash.title over raw poi.name', a
     await page.locator('[data-recommendation-detail-name]').textContent(),
     '自定义日落观景点',
   )
+})
+
+test('refreshing saved favorites preserves other live recommendations', async (t) => {
+  const liveA = { ...recAttraction, id: 'live-a', amapId: 'B-live-a', name: '实时搜索甲' }
+  const liveB = {
+    ...stashPoi,
+    id: 'live-b',
+    amapId: 'B-live-b',
+    name: '实时搜索乙',
+  }
+  const { page, close } = await openWorkbench({ searchResults: [liveA, liveB] })
+  t.after(close)
+
+  await page.locator('[data-action="map-recommend-toggle"]').click()
+  const first = page.locator('[data-recommendation="live-a"]')
+  const second = page.locator('[data-recommendation="live-b"]')
+  await first.waitFor()
+  await second.waitFor()
+  await first.locator('[data-action="recommendation-favorite"]').click()
+  await page.waitForFunction(() => {
+    const badge = document.querySelector('[data-action="map-favorites-toggle"] span')
+    return badge?.textContent === '1'
+  })
+  await second.waitFor()
+  assert.equal(await page.locator('[data-recommendation="poi-rec-1"]').count(), 0)
 })
